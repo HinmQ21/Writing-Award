@@ -7,7 +7,8 @@ import { ANALYZER_PROMPT, AUDIT_PROMPT, CHECKLISTS, EXAMINER_PROMPT, PROMPT_VERS
 import { ProviderError } from './gemini';
 import type { Generate } from './gemini';
 
-export type EngineOptions = { generate: Generate; analyzerModel?: string; examinerModel?: string; examinerFallbackModel?: string; signal?: AbortSignal; log?: (event: object) => void };
+export type EngineOptions = { generate: Generate; analyzerModel?: string; analyzerFallbackModel?: string; examinerModel?: string; examinerFallbackModel?: string; signal?: AbortSignal; log?: (event: object) => void };
+type ScoringStage = 'analyze' | 'examine' | 'audit' | 'reassess';
 export function overallBand(bands: number[]): number {
   if (bands.length !== 4 || bands.some(b => !Number.isFinite(b) || b < 0 || b > 9 || b * 2 % 1 !== 0)) throw new Error('Exactly four valid bands required.');
   return Math.floor((bands.reduce((sum, b) => sum + b, 0) / 4) * 2 + 0.5) / 2;
@@ -36,47 +37,49 @@ export function validateAssessment(value: unknown, input: ScoringInput): Issue[]
 export async function scoreWriting(raw: unknown, options: EngineOptions): Promise<ScoringResult> {
   const input = parseInput(raw);
   const requestId = randomUUID(), keys = criterionKeys(input.task_type);
-  const analyzerModel = options.analyzerModel || 'gemini-3.5-flash-lite';
-  let examinerModel = options.examinerModel || 'gemini-3.8-flash';
-  let lastExaminerModel = examinerModel;
+  const analyzer = { model: options.analyzerModel?.trim() || 'gemini-3.5-flash-lite', fallback: options.analyzerFallbackModel?.trim() };
+  const examiner = { model: options.examinerModel?.trim() || 'gemini-3.8-flash', fallback: options.examinerFallbackModel?.trim() };
+  let lastExaminerModel = examiner.model;
   const examinerModelsUsed = new Set<string>();
-  let fallbackUsed = false;
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   let calls = 0;
-  const call = async (stage: string, model: string, system: string, data: unknown, schema: object) => {
-    calls++;
-    options.log?.({ event: 'scoring_stage', request_id: requestId, stage, model, prompt_version: PROMPT_VERSION });
-    try {
-      const generated = await options.generate({ model, system, data, schema, image: input.task_image, signal: options.signal, maxOutputTokens: stage === 'analyze' || stage === 'audit' ? 2048 : 8192 });
-      if (stage === 'examine' || stage === 'reassess') { lastExaminerModel = model; examinerModelsUsed.add(model); }
+  const call = async (stage: ScoringStage, system: string, data: unknown, schema: object) => {
+    const isExaminer = stage === 'examine' || stage === 'reassess';
+    const selection = isExaminer ? examiner : analyzer;
+    const request = { system, data, schema, image: input.task_image, signal: options.signal, maxOutputTokens: isExaminer ? 8192 : 2048 };
+    const attempt = async (model: string) => {
+      calls++;
+      options.log?.({ event: 'scoring_stage', request_id: requestId, stage, model, prompt_version: PROMPT_VERSION });
+      const generated = await options.generate({ ...request, model });
+      if (isExaminer) { lastExaminerModel = model; examinerModelsUsed.add(model); }
       return generated;
-    } catch (error) {
-      const fallback = options.examinerFallbackModel?.trim();
-      if ((stage === 'examine' || stage === 'reassess') && !fallbackUsed && fallback && fallback !== model && error instanceof ProviderError && [429, 503].includes(error.httpStatus ?? 0) && !options.signal?.aborted) {
-        fallbackUsed = true; examinerModel = fallback; calls++;
-        options.log?.({ event: 'scoring_model_fallback', request_id: requestId, stage, from_model: model, to_model: fallback, http_status: error.httpStatus, prompt_version: PROMPT_VERSION });
-        const generated = await options.generate({ model: fallback, system, data, schema, image: input.task_image, signal: options.signal, maxOutputTokens: 8192 });
-        lastExaminerModel = fallback; examinerModelsUsed.add(fallback);
-        return generated;
-      }
-      throw error;
+    };
+    const { model, fallback } = selection;
+    try { return await attempt(model); }
+    catch (error) {
+      if (!fallback || fallback === model || !(error instanceof ProviderError) || ![429, 503].includes(error.httpStatus ?? 0) || options.signal?.aborted) throw error;
+      selection.model = fallback;
+      selection.fallback = undefined;
+      options.log?.({ event: 'scoring_model_fallback', request_id: requestId, stage, from_model: model, to_model: fallback, http_status: error.httpStatus, prompt_version: PROMPT_VERSION });
+      return attempt(fallback);
     }
   };
   const candidate = { task_type: input.task_type, category_hint: input.question_category, question: input.question, original_essay: input.essay, word_count: countWords(input.essay), image_attached: !!input.task_image };
-  const analysisRaw = await call('analyze', analyzerModel, ANALYZER_PROMPT, { task_type: input.task_type, category_hint: input.question_category, question: input.question, image_attached: !!input.task_image }, analysisSchema(input.task_type));
+  const analysisRaw = await call('analyze', ANALYZER_PROMPT, { task_type: input.task_type, category_hint: input.question_category, question: input.question, image_attached: !!input.task_image }, analysisSchema(input.task_type));
+  const analyzerModel = analyzer.model;
   if (schemaErrors(analysisSchema(input.task_type), analysisRaw).length) throw new ProviderError('invalid_response', 'The prompt analysis format is incorrect. Please try again.');
   const analysis = analysisRaw as TaskAnalysis;
   const pinnedRubric = input.task_type.endsWith('_1') ? rubric.tasks.task_1 : rubric.tasks.task_2;
   const examinerData = { ...candidate, analysis, official_rubric: pinnedRubric, rubric_version: rubric.version, rubric_source: rubric.source_url, checklist: CHECKLISTS[analysis.question_category ?? 'letter'] };
   let draft: unknown;
-  try { draft = await call('examine', examinerModel, EXAMINER_PROMPT, examinerData, examinerSchema(input.task_type)); }
+  try { draft = await call('examine', EXAMINER_PROMPT, examinerData, examinerSchema(input.task_type)); }
   catch (error) { if (!(error instanceof ProviderError) || error.code !== 'invalid_response') throw error; draft = null; }
   let issues = validateAssessment(draft, input), unresolved: string[] = [];
   options.log?.({ event: 'scoring_validation', request_id: requestId, stage: 'initial', assessment: draft, issues });
   let regraded = false;
   if (issues.length) {
     try {
-      const auditRaw = await call('audit', analyzerModel, AUDIT_PROMPT, { ...examinerData, assessment: draft, validation_issues: issues }, auditSchema(input.task_type));
+      const auditRaw = await call('audit', AUDIT_PROMPT, { ...examinerData, assessment: draft, validation_issues: issues }, auditSchema(input.task_type));
       if (schemaErrors(auditSchema(input.task_type), auditRaw).length) throw new Error('Invalid audit.');
       const audit = auditRaw as { affects_result: boolean; flagged_criteria: CriterionKey[]; issues: string[] };
       const affected = [...new Set([...issues.filter(i => i.hard).map(i => i.criterion), ...(audit.affects_result ? audit.flagged_criteria : [])])];
@@ -85,7 +88,7 @@ export async function scoreWriting(raw: unknown, options: EngineOptions): Promis
         regraded = true;
         const focusedSchema = examinerSchema(input.task_type);
         focusedSchema.properties.criteria = { type: 'object', properties: Object.fromEntries(Object.entries(focusedSchema.properties.criteria.properties).filter(([key]) => affected.includes(key as CriterionKey))), required: affected, additionalProperties: false };
-        const reassessment = await call('reassess', examinerModel, EXAMINER_PROMPT, { ...examinerData, previous_assessment: draft, requested_criteria: affected, issues: [...issues.map(i => i.message), ...audit.issues] }, focusedSchema);
+        const reassessment = await call('reassess', EXAMINER_PROMPT, { ...examinerData, previous_assessment: draft, requested_criteria: affected, issues: [...issues.map(i => i.message), ...audit.issues] }, focusedSchema);
         const focusErrors = schemaErrors(focusedSchema, reassessment);
         if (focusErrors.length) throw new Error('Invalid reassessment.');
         const focus = reassessment as ExaminerOutput;

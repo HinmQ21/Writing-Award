@@ -58,7 +58,7 @@ Optional `GEMINI_FEEDBACK_MODEL` selects the tutor/verifier; otherwise it follow
 
 Từ `ielts_scoring_v1.2.1_source_evidence`, server tách các đoạn nguyên văn của bài gốc thành danh mục có ID. Schema nội bộ gửi Examiner dùng `evidence_ids` giới hạn trong danh mục này; server chuyển từng ID về chính đoạn gốc rồi mới chạy validator như trên. Cơ chế này áp dụng cả lần chấm đầu và reassess, tránh model thêm `...`, đổi chữ hoa/thường hoặc tự sửa lỗi ngữ pháp trong trích dẫn. API và frontend vẫn nhận `evidence_quotes[]`; không thay nội dung bài, chuẩn hóa quote gần đúng, chọn band bằng code hoặc bỏ qua validator. ID không tồn tại bị từ chối. Analyzer/audit giữ nguyên định dạng cũ.
 
-Mặc định 2 model calls; audit và reassess làm tối đa 4 model calls. Khi bật overload fallback có thêm tối đa một attempt (tối đa 5 attempts), không tăng số lần reassess. Deadline cả request 55 giây áp dụng chung cả fallback. System instruction tách khỏi dữ liệu đề/bài/ảnh và yêu cầu bỏ qua mọi chỉ dẫn nhúng trong dữ liệu. Đây là biện pháp giảm prompt injection, không phải bảo đảm tuyệt đối trước mọi nội dung đối kháng.
+Một lượt chấm thông thường gọi model hai lần. Audit và reassess có thể nâng tổng số lên bốn. Với model dự phòng, Analyzer và Examiner có thể thử thêm một lần mỗi vai trò, tối đa sáu lần gọi trong deadline 55 giây. System instruction tách khỏi dữ liệu đề/bài/ảnh và yêu cầu bỏ qua mọi chỉ dẫn nhúng trong dữ liệu. Đây là biện pháp giảm prompt injection, không phải bảo đảm tuyệt đối trước mọi nội dung đối kháng.
 
 Rubric `server/rubrics/ielts-official-v1.json` được trích theo từng ô tiêu chí/band từ bản **Updated May 2023** của [IELTS Writing Band Descriptors](https://ielts.org/cdn/Guides/ielts-writing-band-descriptors.pdf). PDF gốc được giữ ở `server/rubrics/source.pdf`; SHA-256 nằm trong JSON để kiểm tra tính toàn vẹn. Cả Task 1 (Academic + General) và Task 2 có đủ bands 0–9. Model không tự tạo rubric. Khi cập nhật nguồn, tạo rubric version mới và chạy lại benchmark; không thay nội dung âm thầm dưới cùng version.
 
@@ -66,11 +66,12 @@ Model/config mặc định đúng thiết kế. Theo yêu cầu bổ sung của 
 
 ```env
 GEMINI_ANALYZER_MODEL=gemini-3.5-flash-lite
+GEMINI_ANALYZER_FALLBACK_MODEL=gemini-3.1-flash-lite
 GEMINI_EXAMINER_MODEL=gemini-3.8-flash
 GEMINI_EXAMINER_FALLBACK_MODEL=gemini-3.5-flash-lite
 ```
 
-Chỉ HTTP 429/503 của Examiner mới kích hoạt fallback, tối đa một lần trong cả pipeline. Không fallback do lỗi key/quyền truy cập, JSON sai, hoặc timeout đã hết deadline. Model fallback tiếp tục làm Examiner khi cần chấm lại; audit vẫn chỉ gắn cờ. Để trống fallback để tắt; có thể đặt model chính thành Flash-Lite để dùng trực tiếp. `examiner_model` phản ánh Examiner trả kết quả cuối cùng và `examiner_models_used` liệt kê các Examiner đã trả kết quả trong pipeline; event `scoring_model_fallback` ghi model nguồn/đích và HTTP status. Nếu cả hai quá tải trả lỗi và giữ nháp. Không giả định model nhỏ đạt độ chính xác như model chính; cần benchmark mỗi cấu hình. Tham khảo [Gemini models](https://ai.google.dev/gemini-api/docs/models), [Structured output](https://ai.google.dev/gemini-api/docs/structured-output) và [GenerateContent API](https://ai.google.dev/api/generate-content).
+HTTP 429/503 kích hoạt model dự phòng đã cấu hình cho từng vai trò. Analyzer dùng model đã chuyển cho audit. Examiner dùng model đã chuyển cho reassess. Mỗi lần thử giữ nguyên input, ảnh và schema. Để trống biến dự phòng để tắt, hoặc chọn một model khác model chính để bật. `analyzer_model` ghi model phân tích đề. `examiner_model` ghi Examiner trả kết quả cuối cùng và `examiner_models_used` liệt kê các Examiner đã trả kết quả trong pipeline. Event `scoring_model_fallback` ghi model nguồn, model đích và HTTP status. Nếu cả hai model của một bước bắt buộc đều quá tải, app trả lỗi và giữ nháp. Độ chính xác của mỗi cấu hình cần được benchmark riêng. Tham khảo [Gemini models](https://ai.google.dev/gemini-api/docs/models), [Structured output](https://ai.google.dev/gemini-api/docs/structured-output) và [GenerateContent API](https://ai.google.dev/api/generate-content).
 
 Log JSON tại server gồm request ID, stage/model/version, kết quả phân tích/chấm và evidence, validation issues, số calls và hash đề/bài/rubric. Không log API key hoặc ảnh; kết quả log có các đoạn trích từ bài, nên cần quản lý quyền truy cập/lưu trữ log phù hợp ở môi trường triển khai.
 

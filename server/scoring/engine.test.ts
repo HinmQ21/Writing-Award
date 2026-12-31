@@ -120,6 +120,33 @@ describe('scoring API and provider boundary', () => {
     const generate = generator(); const response = await handleScoring(request({ ...input, essay: ' ' }), {}, generate, () => {});
     expect(response.status).toBe(400); expect(generate).not.toHaveBeenCalled();
   });
+  it('keeps the chart attached when analysis and grading switch models and reuse those models for review', async () => {
+    const task_image = { mime_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrfoAAAAASUVORK5CYII=' };
+    const bad = assessment();
+    bad.criteria.task_achievement = bad.criteria.task_response;
+    delete bad.criteria.task_response;
+    bad.criteria.lexical_resource!.evidence_quotes = ['invented'];
+    const overload = new ProviderError('unavailable', 'Overloaded', 503);
+    const generate = generator(
+      overload, { ...analysis, question_category: 'bar_chart' }, overload, bad,
+      { affects_result: true, flagged_criteria: ['lexical_resource'], issues: ['Invalid evidence'] },
+      { status: 'scored', criteria: { lexical_resource: criterion() }, quality_flags: [] },
+    );
+    const result = await handleScoring(request({ ...input, task_type: 'academic_task_1', task_image }), {
+      GEMINI_ANALYZER_MODEL: 'analysis-main', GEMINI_ANALYZER_FALLBACK_MODEL: 'analysis-alternate',
+      GEMINI_EXAMINER_MODEL: 'examiner-main', GEMINI_EXAMINER_FALLBACK_MODEL: 'examiner-alternate',
+    }, generate, () => {});
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ status: 'scored', analyzer_model: 'analysis-alternate', examiner_model: 'examiner-alternate' });
+    const models = ['analysis-main', 'analysis-alternate', 'examiner-main', 'examiner-alternate', 'analysis-alternate', 'examiner-alternate'];
+    expect(generate).toHaveBeenCalledTimes(models.length);
+    models.forEach((model, index) => expect(generate).toHaveBeenNthCalledWith(index + 1, expect.objectContaining({ model, image: task_image })));
+  });
+  it('does not retry the same analyzer when primary and fallback point to one model', async () => {
+    const generate = generator(new ProviderError('unavailable', 'Overloaded', 503));
+    await expect(scoreWriting(input, { generate, analyzerModel: 'shared', analyzerFallbackModel: 'shared' })).rejects.toThrow('Overloaded');
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
   it('simplifies only decoding constraints while retaining structure and enum in the provider schema', () => {
     expect(generationSchema({ type: 'object', required: ['band'], additionalProperties: false, properties: { band: { type: 'number', minimum: 0, maximum: 9, multipleOf: 0.5 }, category: { type: 'string', enum: ['opinion'], minLength: 1 } } })).toEqual({ type: 'object', required: ['band'], additionalProperties: false, properties: { band: { type: 'number' }, category: { type: 'string', enum: ['opinion'] } } });
   });
