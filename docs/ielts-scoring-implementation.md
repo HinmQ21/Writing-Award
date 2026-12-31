@@ -71,6 +71,8 @@ GEMINI_EXAMINER_MODEL=gemini-3.8-flash
 GEMINI_EXAMINER_FALLBACK_MODEL=gemini-3.5-flash-lite
 ```
 
+Đặt cả ba biến server `GLM53FLASH_URL`, `GLM53FLASH_MODEL_NAME` và `GLM53FLASH_API_KEY` để dùng GLM làm dự phòng cho phân tích, chấm và chữa bài. Khi đủ cấu hình GLM, lựa chọn này được ưu tiên hơn các biến dự phòng Gemini. Backend gửi nguyên ảnh dưới dạng data URL, yêu cầu JSON Schema và kiểm tra kết quả như các lượt Gemini.
+
 HTTP 429/503 kích hoạt model dự phòng đã cấu hình cho từng vai trò. Analyzer dùng model đã chuyển cho audit. Examiner dùng model đã chuyển cho reassess. Mỗi lần thử giữ nguyên input, ảnh và schema. Để trống biến dự phòng để tắt, hoặc chọn một model khác model chính để bật. `analyzer_model` ghi model phân tích đề. `examiner_model` ghi Examiner trả kết quả cuối cùng và `examiner_models_used` liệt kê các Examiner đã trả kết quả trong pipeline. Event `scoring_model_fallback` ghi model nguồn, model đích và HTTP status. Nếu cả hai model của một bước bắt buộc đều quá tải, app trả lỗi và giữ nháp. Độ chính xác của mỗi cấu hình cần được benchmark riêng. Tham khảo [Gemini models](https://ai.google.dev/gemini-api/docs/models), [Structured output](https://ai.google.dev/gemini-api/docs/structured-output) và [GenerateContent API](https://ai.google.dev/api/generate-content).
 
 Log JSON tại server gồm request ID, stage/model/version, kết quả phân tích/chấm và evidence, validation issues, số calls và hash đề/bài/rubric. Không log API key hoặc ảnh; kết quả log có các đoạn trích từ bài, nên cần quản lý quyền truy cập/lưu trữ log phù hợp ở môi trường triển khai.

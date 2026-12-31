@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ExaminerOutput, ScoringInput, TaskAnalysis } from '../../src/scoring/types';
 import { overallBand, scoreWriting, validateAssessment } from './engine';
 import { createGemini, generationSchema, ProviderError } from './gemini';
+import { createGlm } from './glm';
 import { handleScoring } from './http';
 import { parseInput } from './schemas';
 
@@ -115,6 +116,25 @@ describe('deterministic IELTS scoring', () => {
 });
 
 describe('scoring API and provider boundary', () => {
+  it('sends an image to GLM using JSON Schema and resolves original evidence IDs', async () => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ choices: [{
+      finish_reason: 'stop',
+      message: { content: JSON.stringify({ criteria: { response: { evidence_ids: ['s1'] } } }) },
+    }] }));
+    const provider = createGlm({ GLM53FLASH_URL: 'https://example.test/v1', GLM53FLASH_MODEL_NAME: 'glm', GLM53FLASH_API_KEY: 'test-key' }, fetcher)!;
+    const result = await provider.generate({
+      model: 'glm', system: 'Assess the evidence.', data: { original_essay: 'This is the first line.' },
+      schema: { properties: { criteria: { properties: { response: { properties: { evidence_quotes: { type: 'array' } }, required: ['evidence_quotes'] } } } } },
+      image: { mime_type: 'image/png', data: 'AA==' },
+    });
+    expect(result).toEqual({ criteria: { response: { evidence_quotes: ['This is the first line.'] } } });
+    const [url, init] = fetcher.mock.calls[0];
+    expect(String(url)).toBe('https://example.test/v1/chat/completions');
+    expect(init.redirect).toBe('error');
+    const payload = JSON.parse(init.body);
+    expect(payload.response_format.type).toBe('json_schema');
+    expect(payload.messages[1].content).toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } });
+  });
   const request = (body: unknown, headers: Record<string, string> = {}) => new Request('http://localhost/api/score', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   it('rejects bad input before making a paid call', async () => {
     const generate = generator(); const response = await handleScoring(request({ ...input, essay: ' ' }), {}, generate, () => {});

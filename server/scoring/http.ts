@@ -3,8 +3,10 @@ import { createGemini, ProviderError } from './gemini';
 import type { Generate } from './gemini';
 import { InputError, MAX_BODY_BYTES } from './schemas';
 import type { EngineOptions } from './engine';
+import { createGlm } from './glm';
+import type { GlmEnv } from './glm';
 
-export type ScoringEnv = { GEMINI_API_KEY?: string; GEMINI_ANALYZER_MODEL?: string; GEMINI_ANALYZER_FALLBACK_MODEL?: string; GEMINI_EXAMINER_MODEL?: string; GEMINI_EXAMINER_FALLBACK_MODEL?: string; GEMINI_FEEDBACK_MODEL?: string };
+export type ScoringEnv = GlmEnv & { GEMINI_API_KEY?: string; GEMINI_ANALYZER_MODEL?: string; GEMINI_ANALYZER_FALLBACK_MODEL?: string; GEMINI_EXAMINER_MODEL?: string; GEMINI_EXAMINER_FALLBACK_MODEL?: string; GEMINI_FEEDBACK_MODEL?: string };
 export const responseJson = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 export async function handleScoring(request: Request, env: ScoringEnv, generate?: Generate, log: (event: object) => void = event => console.info(JSON.stringify(event)), operation: (raw: unknown, options: EngineOptions) => Promise<unknown> = scoreWriting): Promise<Response> {
   if (request.method === 'GET') return responseJson({ configured: !!env.GEMINI_API_KEY });
@@ -27,12 +29,14 @@ export async function handleScoring(request: Request, env: ScoringEnv, generate?
     }
     let raw: unknown;
     try { raw = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new InputError('Invalid JSON content.'); }
+    const glm = createGlm(env);
+    const gemini = createGemini(env.GEMINI_API_KEY);
     return responseJson(await operation(raw, {
-      generate: generate ?? createGemini(env.GEMINI_API_KEY),
+      generate: generate ?? (modelRequest => glm && modelRequest.model === glm.model ? glm.generate(modelRequest) : gemini(modelRequest)),
       analyzerModel: env.GEMINI_ANALYZER_MODEL,
-      analyzerFallbackModel: env.GEMINI_ANALYZER_FALLBACK_MODEL,
+      analyzerFallbackModel: glm?.model ?? env.GEMINI_ANALYZER_FALLBACK_MODEL,
       examinerModel: env.GEMINI_EXAMINER_MODEL,
-      examinerFallbackModel: env.GEMINI_EXAMINER_FALLBACK_MODEL,
+      examinerFallbackModel: glm?.model ?? env.GEMINI_EXAMINER_FALLBACK_MODEL,
       signal: AbortSignal.any([deadline, request.signal]),
       log,
     }));
