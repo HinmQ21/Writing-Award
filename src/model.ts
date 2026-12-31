@@ -16,6 +16,7 @@ export type ScoringEssay = Essay & PromptDetails & { question?: string };
 export type Progress = {
   version: 2; prompts: WritingPrompt[]; demo: boolean; essays: Essay[]; pieces: number; streak: number; freezes: number;
   stars: number; lastRewardDay: string | null; evaluatedDay: string | null; rainyUntil: string | null; sound: boolean;
+  importedBackups?: string[];
 };
 export const WORLDS = [
   { name: "Capy's Dream Cottage", short: 'Capy Cottage', subtitle: 'A cozy little home, built from everyday efforts.', theme: 'cottage', color: 'peach' },

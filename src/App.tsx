@@ -17,7 +17,10 @@ import { EditPrompt, EditWriting } from './JournalEditors';
 import { clearPromptImages, deletePromptImage, loadPromptImage } from './promptImages';
 import { CATEGORY_LABELS, TASK_LABELS } from './scoring/TaskFields';
 import { blankPractice, clearPracticeDrafts, draftScope, finishPracticeDraft, practiceDraftEpoch, readPracticeDraft, readScopedDraft, savePracticeDraft } from './practiceDrafts';
-import type { PracticeDraft } from './practiceDrafts';
+import type { DraftStore, PracticeDraft } from './practiceDrafts';
+import { AccountRoot } from './accounts/AccountRoot';
+import type { CloudWorkspace } from './accounts/workspace';
+import { PromptImageOwner } from './promptImages';
 import type { SceneHandle } from './Scene';
 import { AppearanceSettings, ThemeToggle } from './theme';
 import { readEssayFile, UPLOAD_ACCEPT } from './uploads';
@@ -28,9 +31,9 @@ const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
   { page: 'home', label: 'Your space', icon: House }, { page: 'collection', label: 'Collection', icon: Library }, { page: 'journal', label: 'Writing journal', icon: BookOpen }, { page: 'scoring', label: 'IELTS feedback', icon: BookOpenCheck },
 ];
 function currentPage(): Page { const h = location.hash.slice(1); return ['collection', 'journal', 'scoring', 'settings'].includes(h) ? h as Page : 'home'; }
-function readInitial(): { progress: Progress; issue: string; blocked: boolean; capySteps: CapyStep[] } {
+function readInitial(workspace?: CloudWorkspace): { progress: Progress; issue: string; blocked: boolean; capySteps: CapyStep[] } {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = workspace ? JSON.stringify(workspace.progress) : localStorage.getItem(STORAGE_KEY);
     if (!raw) return { progress: createProgress(), issue: '', blocked: false, capySteps: [] };
     const saved = parseProgress(raw), progress = reconcileProgress(saved);
     return { progress, issue: '', blocked: false, capySteps: reconcileSteps(saved, progress) };
@@ -71,7 +74,13 @@ const CAPY_NOTES = [
 ] as const;
 
 function App() {
-  const [initial] = useState(readInitial);
+  return <AccountRoot render={(workspace, account, instance) =>
+    <WritingApp key={instance} workspace={workspace} account={account} />} />;
+}
+
+function WritingApp({ workspace, account }: { workspace?: CloudWorkspace; account?: ReactNode }) {
+  const draftStore = workspace?.draftStore;
+  const [initial] = useState(() => readInitial(workspace));
   const [progress, setProgress] = useState(initial.progress);
   const [issue, setIssue] = useState(initial.issue);
   const [blocked, setBlocked] = useState(initial.blocked);
@@ -118,30 +127,33 @@ function App() {
   }, []);
   useEffect(() => { if (lastPage.current !== page) { headingRef.current?.focus(); lastPage.current = page; } }, [page]);
   useEffect(() => {
+    if (workspace) return;
     if (!initial.blocked) try { localStorage.setItem(STORAGE_KEY, JSON.stringify(initial.progress)); } catch { setIssue('Browser storage not ready. Please allow data saving or download a backup before closing the page.'); }
     const sync = (event: StorageEvent) => {
       if (event.key === STORAGE_KEY && event.newValue) try { setProgress(reconcileProgress(parseProgress(event.newValue))); } catch { setIssue('Could not read data from another tab. You can download a backup in Settings.'); }
     };
     window.addEventListener('storage', sync); return () => window.removeEventListener('storage', sync);
-  }, [initial]);
+  }, [initial, workspace]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4000); return () => clearTimeout(t); }, [toast]);
-  function persist(next: Progress, allowOverwrite = false) {
+  async function persist(next: Progress, allowOverwrite = false) {
     if (blocked && !allowOverwrite) throw new Error('Please download a backup of your old data and start fresh in Settings before saving a new piece.');
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { throw new Error('Could not save because browser storage is blocked or full. Your draft is still right here. Please download your piece before trying again.'); }
+    if (workspace) await workspace.saveProgress(next);
+    else try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { throw new Error('Could not save because browser storage is blocked or full. Your draft is still right here. Please download your piece before trying again.'); }
     setProgress(next); setIssue('');
   }
   function notify(message: string) { setToast(message); }
   function latestProgress() {
+    if (workspace) return reconcileProgress(workspace.progress);
     const stored = localStorage.getItem(STORAGE_KEY);
     return stored && !blocked ? reconcileProgress(parseProgress(stored)) : progress;
   }
-  function saveEditedPrompt(original: WritingPrompt, details: PromptDetails & { question: string }) {
-    persist(editPrompt(latestProgress(), original, details));
+  async function saveEditedPrompt(original: WritingPrompt, details: PromptDetails & { question: string }) {
+    await persist(editPrompt(latestProgress(), original, details));
     setEditingPrompt(null);
     notify('Prompt updated for its linked versions.');
   }
-  function saveEditedWriting(original: Essay, text: string) {
-    persist(editEssayText(latestProgress(), original, text));
+  async function saveEditedWriting(original: Essay, text: string) {
+    await persist(editEssayText(latestProgress(), original, text));
     finishWritingEdit();
     notify('Writing changes saved.');
   }
@@ -156,20 +168,20 @@ function App() {
   // The logo and the world Capy react on their own: a click on the logo shows on its face only, a tap in the world is
   // answered by the world Capy only. Each counts its own pokes; the fourth within three seconds makes that Capy grumpy.
   function pokeLogo() { const reaction = nextLogoPoke(); capyBus.react(reaction); if (reaction === 'Grumpy') notify(GRUMPY_NOTE); }
-  function onSubmit(draft: PracticeDraft, scoreNow: boolean): Essay {
+  async function onSubmit(draft: PracticeDraft, scoreNow: boolean): Promise<Essay> {
     // Re-read at commit so two already-open tabs share the same daily reward.
     const latest = latestProgress();
     const result = submitEssay(latest, draft.text, draft.task, new Date(), draft, draft.name);
     const newDay = result.progress.lastRewardDay !== latest.lastRewardDay;
-    persist(result.progress);
+    await persist(result.progress);
     // Capy celebrates when the reward dialog closes and the new piece drops in.
     entryReaction.current = entrySteps(newDay, newDay && result.progress.streak % 7 === 0, result.complete);
     clearTimeout(typingTimer.current); setTyping(false); setScoreAfterReward(scoreNow); if (scoreNow) setScoringEssay(essaySource(result.progress.essays[0], result.progress)); setReward(result); setAnimate(false); setSelectedWorld(result.world);
     if (progress.sound) playReward();
     return result.progress.essays[0];
   }
-  function renameVersion(id: string, name: string) {
-    persist(renameEssay(latestProgress(), id, name));
+  async function renameVersion(id: string, name: string) {
+    await persist(renameEssay(latestProgress(), id, name));
     notify('Version name saved.');
   }
   function scoreEssay(essay: Essay) { setScoringEssay(essaySource(essay, progress)); location.hash = 'scoring'; }
@@ -177,21 +189,20 @@ function App() {
     try {
       const prompt = progress.prompts.find(prompt => prompt.id === promptId);
       if (!prompt) throw new Error('This prompt is no longer available. Reopen your journal.');
-      savePracticeDraft(readScopedDraft(blankPractice(prompt.task, prompt.id, prompt.question)));
+      savePracticeDraft(readScopedDraft(blankPractice(prompt.task, prompt.id, prompt.question), draftStore), draftStore);
       setViewEssayId(null); location.hash = 'home';
     } catch (error) { setIssue((error as Error).message); }
   }
-  function linkPrompt(selection: PromptSelection) {
+  async function linkPrompt(selection: PromptSelection) {
     if (!linkEssay) return;
-    const stored = localStorage.getItem(STORAGE_KEY);
-    const latest = stored && !blocked ? parseProgress(stored) : progress;
+    const latest = latestProgress();
     const updated = attachPrompt(latest, linkEssay.id, selection);
-    persist(updated); setLinkEssay(null); setViewEssayId(null); notify('Prompt linked. Your original writing and rewards are unchanged.');
+    await persist(updated); setLinkEssay(null); setViewEssayId(null); notify('Prompt linked. Your original writing and rewards are unchanged.');
   }
   function finishReward() { if (scoreAfterReward) { setScoreAfterReward(false); location.hash = 'scoring'; } else if (reward?.complete) { setSelectedWorld(reward.world); location.hash = 'collection'; } setReward(null); setAnimate(true); playCapy(entryReaction.current); entryReaction.current = []; }
-  function advanceDemo() {
+  async function advanceDemo() {
     if (!progress.demo) return;
-    try { const pieces = Math.min(63, (Math.floor(progress.pieces / 21) + 1) * 21); persist({ ...progress, pieces }); setSelectedWorld(activeWorld(pieces)); setAnimate(false); notify(pieces === 63 ? 'Unlocked all 3 worlds in the sample data.' : `Unlocked ${WORLDS[activeWorld(pieces)].short} in the sample data.`); } catch (error) { setIssue((error as Error).message); }
+    try { const pieces = Math.min(63, (Math.floor(progress.pieces / 21) + 1) * 21); await persist({ ...progress, pieces }); setSelectedWorld(activeWorld(pieces)); setAnimate(false); notify(pieces === 63 ? 'Unlocked all 3 worlds in the sample data.' : `Unlocked ${WORLDS[activeWorld(pieces)].short} in the sample data.`); } catch (error) { setIssue((error as Error).message); }
   }
   async function exportData() {
     try {
@@ -200,9 +211,10 @@ function App() {
         return;
       }
       const latest = latestProgress();
-      const writingDrafts = { latest: localStorage.getItem(DRAFT_KEY), byPrompt: localStorage.getItem(PROMPT_DRAFTS_KEY) };
+      const writingDrafts = workspace?.readDrafts() ?? { latest: localStorage.getItem(DRAFT_KEY), byPrompt: localStorage.getItem(PROMPT_DRAFTS_KEY) };
       const ids = new Set(latest.prompts.map(prompt => prompt.imageId).filter((id): id is string => !!id));
-      for (const raw of Object.values(writingDrafts)) {
+      for (const draft of writingDrafts.recovered ?? []) if (draft.imageId) ids.add(draft.imageId);
+      for (const raw of [writingDrafts.latest, writingDrafts.byPrompt]) {
         if (!raw) continue;
         try {
           const parsed = JSON.parse(raw);
@@ -211,7 +223,7 @@ function App() {
           }
         } catch { /* Keep unreadable draft data in the backup as stored. */ }
       }
-      const images = await Promise.all([...ids].map(async id => [id, await loadPromptImage(id).catch(() => undefined)] as const));
+      const images = await Promise.all([...ids].map(async id => [id, await loadPromptImage(id, workspace?.id).catch(() => undefined)] as const));
       const promptImages = Object.fromEntries(images.filter(([, image]) => !!image));
       download(JSON.stringify({ ...latest, writingDrafts, promptImages }, null, 2), `writing-award-${dayKey()}.json`, 'application/json');
       notify(images.some(([, image]) => !image) ? 'Backup downloaded. Some saved images were unavailable.' : 'Downloaded your data backup.');
@@ -219,10 +231,10 @@ function App() {
       setIssue('Could not download your backup. Please check browser storage and try again.');
     }
   }
-  function startFresh() {
-    try { persist(createProgress(false), true); setBlocked(false); clearPracticeDrafts(); void clearPromptImages().catch(() => setIssue('Could not clear stored prompt images.')); setResetConfirm(false); location.hash = 'home'; notify('A fresh start. Capy is waiting for your first piece.'); } catch (error) { setIssue((error as Error).message); setResetConfirm(false); }
+  async function startFresh() {
+    try { await persist(createProgress(false), true); setBlocked(false); clearPracticeDrafts(); void clearPromptImages().catch(() => setIssue('Could not clear stored prompt images.')); setResetConfirm(false); location.hash = 'home'; notify('A fresh start. Capy is waiting for your first piece.'); } catch (error) { setIssue((error as Error).message); setResetConfirm(false); }
   }
-  return <div className="app-shell">
+  return <PromptImageOwner.Provider value={workspace?.id}><div className="app-shell">
     <a href="#main" className="skip-link" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to main content</a>
     <aside className="sidebar">
       <Logo mood={capyMood} onReady={capyReady} onPoke={pokeLogo} />
@@ -239,7 +251,7 @@ function App() {
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="mobile-brand"><Logo compact mood={capyMood} onReady={capyReady} onPoke={pokeLogo} /></div><span className="topbar-location"><Sprout aria-hidden="true" size={17} /> Where little things grow big</span><div className="topbar-actions"><ThemeToggle /><span className="demo-badge"><span />{progress.demo ? 'Demo data' : 'Stored locally'}</span><button className="icon-button help-top" aria-label="How-to guide" onClick={() => setHelp(true)}><CircleHelp aria-hidden="true" size={20} /></button><a href="#settings" className="avatar" aria-label="Open settings"><img src="/capy-avatar.png" width="38" height="38" alt="Capy" /></a></div></header>
+      <header className="topbar"><div className="mobile-brand"><Logo compact mood={capyMood} onReady={capyReady} onPoke={pokeLogo} /></div><span className="topbar-location"><Sprout aria-hidden="true" size={17} /> Where little things grow big</span><div className="topbar-actions"><ThemeToggle /><span className="demo-badge"><span />{workspace ? 'Account workspace' : progress.demo ? 'Demo data' : 'Stored locally'}</span>{account && !workspace && <a href="#settings" className="text-button account-entry">Sign in</a>}<button className="icon-button help-top" aria-label="How-to guide" onClick={() => setHelp(true)}><CircleHelp aria-hidden="true" size={20} /></button><a href="#settings" className="avatar" aria-label="Open settings"><img src="/capy-avatar.png" width="38" height="38" alt="Capy" /></a></div></header>
       <main id="main" tabIndex={-1}>
         {issue && <div className="notice error-notice" role="alert"><ShieldCheck aria-hidden="true" size={20} /><p>{issue}</p><a href="#settings">Settings <ArrowRight aria-hidden="true" size={15} /></a></div>}
         <div className="page-heading"><div><h1 tabIndex={-1} ref={headingRef}>{page === 'home' ? <>One essay, <span>one little piece of happiness.</span></> : page === 'collection' ? 'Your worlds.' : page === 'journal' ? 'Every written page, a step further.' : page === 'scoring' ? 'Understand your writing, take another step forward.' : 'Tailor your cozy corner to fit you.'}</h1><p>{page === 'home' ? 'Hello there! Let\'s build something sweet with Capy today.' : page === 'collection' ? 'Small efforts stay behind as truly beautiful things.' : page === 'journal' ? 'Every piece is kept safe. Every effort is worth remembering.' : page === 'scoring' ? 'Join Capy in reviewing your writing, finding what shines and what can shine even brighter.' : 'A few gentle tweaks for a cozy writing flow.'}</p></div><Sun aria-hidden="true" className="heading-sun" size={40} strokeWidth={1.3} /></div>
@@ -274,14 +286,14 @@ function App() {
                 <Stat icon={NotebookPen} tone="mint" label="Written entries" value={progress.essays.length} unit={progress.essays.length === 1 ? 'essay' : 'essays'} description="Every entry is precious" />
               </div>
             </div>
-            <WritingForm progress={progress} complete={progress.pieces === 63} key={progress.demo ? 'demo' : 'real'} doneToday={doneToday} onSubmit={onSubmit} onHelp={() => setHelp(true)} onDraftError={setIssue} onTyping={onTyping} onRejected={onRejected} />
+            <WritingForm draftStore={draftStore} progress={progress} complete={progress.pieces === 63} key={progress.demo ? 'demo' : 'real'} doneToday={doneToday} onSubmit={onSubmit} onHelp={() => setHelp(true)} onDraftError={setIssue} onTyping={onTyping} onRejected={onRejected} />
           </div>
           <div className="daily-note"><span><Leaf aria-hidden="true" size={18} /><span>No need to be perfect. <strong>Just be here and write a little more.</strong></span></span>{progress.demo && <button className="text-button" onClick={advanceDemo} disabled={progress.pieces >= 63}><LockKeyhole aria-hidden="true" size={14} /> {progress.pieces >= 63 ? 'All sample worlds unlocked' : 'View next world'}<ArrowRight aria-hidden="true" size={14} /></button>}</div>
         </>}
         {page === 'collection' && <Collection progress={progress} selected={selectedWorld} onSelect={setSelectedWorld} onAdvance={advanceDemo} />}
         {page === 'journal' && <Journal progress={progress} onView={essay => setViewEssayId(essay.id)} onScore={scoreEssay} onWrite={writeVersion} onLink={setLinkEssay} onEditPrompt={setEditingPrompt} />}
-        {page === 'scoring' && <Suspense fallback={<p role="status">Opening grading corner…</p>}><ScoringPage key={scoringEssay?.id || 'draft'} prefill={scoringEssay} essays={progress.essays} prompts={progress.prompts} /></Suspense>}
-        {page === 'settings' && <section className="settings-content" aria-label="App settings"><AppearanceSettings /><div className="settings-group"><h2>Your writing rhythm</h2><div className="setting-row"><span><strong>Reward sounds</strong><small>A gentle sound when you finish writing.</small></span><button className={`switch ${progress.sound ? 'on' : ''}`} role="switch" aria-checked={progress.sound} aria-label="Reward sounds" onClick={() => { try { persist({ ...progress, sound: !progress.sound }); if (!progress.sound) playReward(); } catch (error) { setIssue((error as Error).message); } }}><span /></button></div><div className="setting-row"><span><strong>Your timezone</strong><small>A new day begins at 00:00 Vietnam time.</small></span><span className="timezone">UTC+7 · Vietnam</span></div><div className="setting-row"><span><strong>Gentle motion</strong><small>Follows your device's reduced motion settings.</small></span><Leaf aria-hidden="true" size={22} className="muted-icon" /></div></div><div className="settings-group"><h2>Your data</h2><p className="settings-intro">Entries and progress are saved in this browser. Please download a backup before clearing browser data or switching devices.</p><div className="setting-row"><span><strong>Download data backup</strong><small>All prompts, versions, drafts and progress in JSON format.</small></span><button className="button secondary" onClick={exportData}><Download aria-hidden="true" size={16} /> Download backup</button></div><div className="setting-row"><span><strong>{progress.demo ? 'Start your own journey' : 'Start over from scratch'}</strong><small>{progress.demo ? 'Clear samples, entries, and drafts to start from the very first piece.' : 'Clear all entries, drafts, and progress on this device.'}</small></span><button className="button secondary" onClick={() => setResetConfirm(true)}><RotateCcw aria-hidden="true" size={16} /> Start fresh</button></div></div><div className="demo-explanation"><Sprout aria-hidden="true" size={24} /><div><h3>A demo, a peaceful corner.</h3><p>Writing Award saves progress locally; no account or device sync yet. You can get AI feedback in the IELTS feedback section. {progress.demo ? 'You are exploring with 12 sample entries.' : 'You are writing with your own data.'} Earn one piece per valid day; extra entries are still saved to your journal.</p><button className="text-button" onClick={() => setHelp(true)}>Learn how it works <ArrowRight aria-hidden="true" size={15} /></button></div></div></section>}
+        {page === 'scoring' && <Suspense fallback={<p role="status">Opening grading corner…</p>}><ScoringPage key={scoringEssay?.id || 'draft'} prefill={scoringEssay} draftStore={draftStore} accountId={workspace?.id} essays={progress.essays} prompts={progress.prompts} /></Suspense>}
+        {page === 'settings' && <section className="settings-content" aria-label="App settings">{account}<AppearanceSettings /><div className="settings-group"><h2>Your writing rhythm</h2><div className="setting-row"><span><strong>Reward sounds</strong><small>A gentle sound when you finish writing.</small></span><button className={`switch ${progress.sound ? 'on' : ''}`} role="switch" aria-checked={progress.sound} aria-label="Reward sounds" onClick={async () => { try { await persist({ ...latestProgress(), sound: !progress.sound }); if (!progress.sound) playReward(); } catch (error) { setIssue((error as Error).message); } }}><span /></button></div><div className="setting-row"><span><strong>Your timezone</strong><small>A new day begins at 00:00 Vietnam time.</small></span><span className="timezone">UTC+7 · Vietnam</span></div><div className="setting-row"><span><strong>Gentle motion</strong><small>Follows your device's reduced motion settings.</small></span><Leaf aria-hidden="true" size={22} className="muted-icon" /></div></div><div className="settings-group"><h2>Your data</h2><p className="settings-intro">{workspace ? 'Your account stores saved writing and progress. Download a backup to keep a copy.' : 'Entries and progress are saved in this browser. Download a backup before clearing browser data.'}</p><div className="setting-row"><span><strong>Download data backup</strong><small>All prompts, versions, drafts and progress in JSON format.</small></span><button className="button secondary" onClick={exportData}><Download aria-hidden="true" size={16} /> Download backup</button></div>{!workspace && <div className="setting-row"><span><strong>{progress.demo ? 'Start your own journey' : 'Start over from scratch'}</strong><small>{progress.demo ? 'Clear samples, entries, and drafts to start from the very first piece.' : 'Clear all entries, drafts, and progress on this device.'}</small></span><button className="button secondary" onClick={() => setResetConfirm(true)}><RotateCcw aria-hidden="true" size={16} /> Start fresh</button></div>}</div><div className="demo-explanation"><Sprout aria-hidden="true" size={24} /><div><h3>A demo, a peaceful corner.</h3><p>{workspace ? 'Writing Award syncs your saved work to your account.' : 'Guest writing is saved in this browser.'} You can get AI feedback in the IELTS feedback section. {progress.demo ? 'You are exploring with 12 sample entries.' : 'You are writing with your own data.'} Earn one piece per valid day; extra entries are still saved to your journal.</p><button className="text-button" onClick={() => setHelp(true)}>Learn how it works <ArrowRight aria-hidden="true" size={15} /></button></div></div></section>}
         <footer className="page-footer"><span>Writing Award <span>·</span> One essay. One little piece of happiness.</span><span><ShieldCheck aria-hidden="true" size={13} />{page === 'scoring' ? 'Grading via Gemini · Estimated Band' : 'Saved only on your browser'}</span></footer>
       </main>
     </div>
@@ -313,16 +325,16 @@ function App() {
     {editingPrompt && <Dialog title="Edit shared prompt" onClose={() => setEditingPrompt(null)} className="essay-dialog">
       <EditPrompt key={editingPrompt.id} prompt={editingPrompt} onSave={saveEditedPrompt} onCancel={() => setEditingPrompt(null)} />
     </Dialog>}
-    {linkEssay && <Dialog title="Add a prompt to this entry" onClose={() => setLinkEssay(null)}><LinkPromptForm essay={linkEssay} progress={progress} onSave={linkPrompt} onCancel={() => setLinkEssay(null)} /></Dialog>}
+    {linkEssay && <Dialog title="Add a prompt to this entry" onClose={() => setLinkEssay(null)}><LinkPromptForm essay={linkEssay} progress={progress} owner={workspace?.id} onSave={linkPrompt} onCancel={() => setLinkEssay(null)} /></Dialog>}
     {resetConfirm && <Dialog title="Start a new journey?" onClose={() => setResetConfirm(false)}><p className="dialog-intro">Current writing, drafts, and progress on this device will be cleared. You can download a backup first to keep your hard work.</p><div className="dialog-actions"><button className="button secondary" onClick={exportData}><Download aria-hidden="true" size={16} /> Download backup</button><button className="button secondary" onClick={() => setResetConfirm(false)}>Keep this journey</button><button className="button danger" onClick={startFresh}>Clear and start fresh</button></div></Dialog>}
-  </div>;
+  </div></PromptImageOwner.Provider>;
 }
 
 function Stat({ icon: Icon, tone, label, value, unit, description }: { icon: LucideIcon; tone: string; label: string; value: number; unit: string; description: string }) {
   return <div className={`stat stat-${tone}`}><div className="stat-top"><span className="stat-icon"><Icon aria-hidden="true" size={21} /></span><span>{label}</span></div><div className="stat-value">{value}<span>{unit}</span></div><p>{description}</p></div>;
 }
-function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftError, onTyping, onRejected }: { progress: Progress; complete: boolean; doneToday: boolean; onSubmit: (draft: PracticeDraft, scoreNow: boolean) => Essay; onHelp: () => void; onDraftError: (message: string) => void; onTyping: () => void; onRejected: () => void }) {
-  const [draft, setDraft] = useState(readPracticeDraft);
+function WritingForm({ draftStore, progress, complete, doneToday, onSubmit, onHelp, onDraftError, onTyping, onRejected }: { draftStore?: DraftStore; progress: Progress; complete: boolean; doneToday: boolean; onSubmit: (draft: PracticeDraft, scoreNow: boolean) => Promise<Essay>; onHelp: () => void; onDraftError: (message: string) => void; onTyping: () => void; onRejected: () => void }) {
+  const [draft, setDraft] = useState(() => readPracticeDraft(draftStore));
   const text = draft.text, task = draft.task;
   function setText(text: string) { setDraft(old => ({ ...old, text })); }
   const [scoreNow, setScoreNow] = useState(false);
@@ -340,9 +352,9 @@ function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftE
   const uploadController = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const draftRef = useRef(draft); draftRef.current = draft;
-  useEffect(() => { const epoch = practiceDraftEpoch(); return () => { if (practiceDraftEpoch() === epoch) try { savePracticeDraft(draftRef.current); } catch { /* Keep the last successfully saved draft. */ } }; }, []);
+  useEffect(() => { const epoch = practiceDraftEpoch(); return () => { if (practiceDraftEpoch() === epoch) try { savePracticeDraft(draftRef.current, draftStore); } catch { /* Keep the last successfully saved draft. */ } }; }, []);
   function switchDraft(target: PracticeDraft) {
-    try { savePracticeDraft(draft); const next = readScopedDraft(target); setDraft(next); setSavedDraft(!!next.text); setFileName(''); setError(''); setPromptError(false); }
+    try { savePracticeDraft(draft, draftStore); const next = readScopedDraft(target, draftStore); setDraft(next); setSavedDraft(!!next.text); setFileName(''); setError(''); setPromptError(false); }
     catch { onDraftError('Could not switch drafts safely. Download your current writing before trying again.'); }
   }
   function choosePrompt(selection: PromptSelection) {
@@ -353,9 +365,9 @@ function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftE
   const words = wordCount(text), minimum = minimumWords(task), ready = words >= minimum;
   useEffect(() => {
     const t = setTimeout(() => {
-      try { savePracticeDraft(draft); setSavedDraft(!!draft.text); } catch { setSavedDraft(false); onDraftError('Couldn\'t auto-save draft. You can download your writing to keep it safe.'); }
+      try { savePracticeDraft(draft, draftStore); setSavedDraft(!!draft.text); } catch { setSavedDraft(false); onDraftError('Couldn\'t auto-save draft. You can download your writing to keep it safe.'); }
     }, 450); return () => clearTimeout(t);
-  }, [draft, onDraftError]);
+  }, [draft, draftStore, onDraftError]);
   useEffect(() => () => { const controller = uploadController.current; uploadController.current = null; controller?.abort(); }, []);
   async function uploadFile(file: File | undefined) {
     if (!file || busyRef.current || imageReading) return;
@@ -379,10 +391,10 @@ function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftE
     if (!draft.promptId && (draft.source === 'saved' || !/[\p{L}\p{N}]/u.test(draft.question))) { setPromptError(true); setError('Choose or enter a writing prompt before saving this version.'); onRejected(); requestAnimationFrame(() => document.getElementById(draft.source === 'saved' ? 'practice-prompt-search' : 'practice-question')?.focus()); return; }
     busyRef.current = true; setSaving(true); setError('');
     try {
-      await new Promise<void>(r => setTimeout(r, 180)); const saved = onSubmit(draft, scoreNow);
+      await new Promise<void>(r => setTimeout(r, 180)); const saved = await onSubmit(draft, scoreNow);
       const clean = blankPractice(task, saved.promptId ?? null, draft.question);
       setDraft(clean); draftRef.current = clean; setFileName(''); setSavedDraft(false);
-      try { finishPracticeDraft(draft, clean); } catch { onDraftError('Your version is saved, but the local draft could not be cleared. Check your journal before saving again.'); }
+      try { finishPracticeDraft(draft, clean, draftStore); } catch { onDraftError('Your version is saved, but the local draft could not be cleared. Check your journal before saving again.'); }
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn\'t save writing. Your draft is still here—let\'s try again.'); } finally { busyRef.current = false; setSaving(false); }
   }
   return <section className="writing-panel" aria-labelledby="writing-title"><div className="writing-heading"><span className="writing-icon"><NotebookPen aria-hidden="true" size={22} /></span><h2 id="writing-title">What would you like to write today?</h2><img className="writing-capy-mascot" src="/capy-writer.png" width="52" height="43" alt="" aria-hidden="true" /></div><p className="writing-description">Take a little time just for you.<br />Capy will be right here waiting.</p><form onSubmit={submit} noValidate>
@@ -412,7 +424,7 @@ function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftE
     </section>
     <div className="home-score-choice"><label><input type="checkbox" checked={scoreNow} onChange={event => setScoreNow(event.target.checked)} disabled={saving || reading} /><span>Get IELTS feedback for this piece</span></label><p>{scoreNow ? 'After saving, your prompt and this version carry into scoring. Check the prompt details before grading. Sent to Gemini only when you click Score IELTS essay.' : 'You can just save and claim today\'s piece, then score it from your journal anytime.'}</p></div>
     <button className="button primary submit-button" type="submit" disabled={saving || reading}>{saving ? <><span className="spinner" /> Saving writing…</> : <><NotebookPen aria-hidden="true" size={18} />{scoreNow ? 'Save & continue grading' : complete ? 'Save writing' : doneToday ? 'Save another writing' : 'Save & claim piece'}<ArrowRight aria-hidden="true" size={18} /></>}</button>
-  </form><div className="writing-reassurance"><ShieldCheck aria-hidden="true" size={14} /> Writing is saved only on your browser.</div><a className="text-button writing-help" href="#scoring"><BookOpenCheck aria-hidden="true" size={14} /> Get IELTS feedback for writing <ArrowRight aria-hidden="true" size={14} /></a><button className="text-button writing-help" onClick={onHelp}>How is a piece calculated? <CircleHelp aria-hidden="true" size={13} /></button></section>;
+  </form><div className="writing-reassurance"><ShieldCheck aria-hidden="true" size={14} /> {draftStore ? 'Writing is saved to your account.' : 'Writing is saved only on your browser.'}</div><a className="text-button writing-help" href="#scoring"><BookOpenCheck aria-hidden="true" size={14} /> Get IELTS feedback for writing <ArrowRight aria-hidden="true" size={14} /></a><button className="text-button writing-help" onClick={onHelp}>How is a piece calculated? <CircleHelp aria-hidden="true" size={13} /></button></section>;
 }
 function Collection({ progress, selected, onSelect, onAdvance }: { progress: Progress; selected: number; onSelect: (world: number) => void; onAdvance: () => void }) {
   const available = activeWorld(progress.pieces);
@@ -421,7 +433,7 @@ function Collection({ progress, selected, onSelect, onAdvance }: { progress: Pro
     return <button key={w.name} className={`collection-world ${w.color} ${locked ? 'locked' : ''} ${selected === i ? 'active' : ''}`} onClick={() => onSelect(i)} disabled={locked} aria-pressed={selected === i} aria-describedby={`world-desc-${i}`}><div className="collection-world-top"><span>World {i + 1}</span>{locked ? <LockKeyhole aria-hidden="true" size={18} /> : complete ? <CheckCheck aria-hidden="true" size={19} /> : <Sprout aria-hidden="true" size={18} />}</div><div className="collection-preview"><Suspense fallback={<LoadingScene />}><Scene world={i} pieces={locked ? 21 : Math.max(count, 1)} miniature /></Suspense>{locked && <span className="locked-overlay"><LockKeyhole aria-hidden="true" size={24} /></span>}</div><h2>{w.short}</h2><p>{w.subtitle}</p><span className="collection-world-state" id={`world-desc-${i}`}>{locked ? `Complete ${WORLDS[i - 1].short} to unlock` : complete ? 'Completed · 21/21 pieces' : `${count}/21 pieces · Under construction`}</span></button>;
   })}</div><div className="collection-detail"><div className="section-title-row"><h2>Your {WORLDS[selected].short}</h2><a href="#home" className="text-button">Back to writing practice <ArrowRight aria-hidden="true" size={16} /></a></div><p className="muted">The pieces you've earned will always stay here.</p><div className="piece-list">{Array.from({ length: 21 }, (_, i) => <div key={i} className={i < worldPieces(progress.pieces, selected) ? 'piece earned' : 'piece'}><span>{i < worldPieces(progress.pieces, selected) ? <Check aria-hidden="true" size={16} /> : <LockKeyhole aria-hidden="true" size={14} />}</span><span>{selected === 0 ? PIECES[i] : `Piece ${i + 1}`}</span><small>{i < worldPieces(progress.pieces, selected) ? 'Placed' : `Day ${i + 1}`}</small></div>)}</div></div>{progress.demo && <div className="notice demo-notice"><Sparkles aria-hidden="true" size={20} /><p>You're viewing sample progress. Explore the next world to try switching chapters.</p><button className="button secondary" onClick={onAdvance} disabled={progress.pieces >= 63}>{progress.pieces >= 63 ? 'All worlds unlocked' : 'View next world'}<ArrowRight aria-hidden="true" size={15} /></button></div>}</section>;
 }
-function RenameVersion({ title, onSave }: { title: string; onSave: (name: string) => void }) {
+function RenameVersion({ title, onSave }: { title: string; onSave: (name: string) => Promise<void> }) {
   const [name, setName] = useState<string | null>(null);
   const [error, setError] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -436,10 +448,10 @@ function RenameVersion({ title, onSave }: { title: string; onSave: (name: string
     <Pencil size={15} aria-hidden="true" /> Rename version
   </button>;
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     try {
-      onSave(name ?? '');
+      await onSave(name ?? '');
       close();
     } catch (err) {
       setError((err as Error).message);
@@ -461,27 +473,27 @@ function RenameVersion({ title, onSave }: { title: string; onSave: (name: string
   </form>;
 }
 
-function LinkPromptForm({ essay, progress, onSave, onCancel }: { essay: Essay; progress: Progress; onSave: (selection: PromptSelection) => void; onCancel: () => void }) {
+function LinkPromptForm({ essay, progress, onSave, onCancel, owner }: { owner?: string; essay: Essay; progress: Progress; onSave: (selection: PromptSelection) => Promise<void>; onCancel: () => void }) {
   const [selection, setSelection] = useState<PromptSelection>({ promptId: null, question: '', source: 'new' });
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const stagedImage = useRef<string | undefined>(undefined);
   useEffect(() => () => {
-    if (stagedImage.current) void deletePromptImage(stagedImage.current).catch(() => {});
+    if (!owner && stagedImage.current) void deletePromptImage(stagedImage.current).catch(() => {});
   }, []);
 
   function change(value: PromptSelection) {
-    if (stagedImage.current && stagedImage.current !== value.imageId) void deletePromptImage(stagedImage.current).catch(() => {});
+    if (!owner && stagedImage.current && stagedImage.current !== value.imageId) void deletePromptImage(stagedImage.current).catch(() => {});
     stagedImage.current = value.imageId;
     setSelection(value);
     setError('');
   }
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     if (reading) return;
     try {
-      onSave(selection);
+      await onSave(selection);
       stagedImage.current = undefined;
     } catch (err) { setError((err as Error).message); }
   }

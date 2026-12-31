@@ -1,0 +1,11 @@
+.account-entry { min-height: 44px; white-space: nowrap; }
+.account-panel .account-form { display: grid; gap: 12px; max-width: 420px; margin-top: 16px; }
+.account-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+.account-form input { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); font-size: 16px; }
+.account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
+.account-actions .text-button, .account-import > .text-button { min-height: 44px; }
+.account-import { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--color-border); }
+.account-import-preview { margin-top: 12px; padding: 12px 0; border-block: 1px solid var(--color-border); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.account-email, .account-status { overflow-wrap: anywhere; }
+.account-status { margin-top: 8px; color: var(--color-muted); font-size: 14px; }
+.account-loading { width: min(560px, 100%); margin-inline: auto; padding: 28px 20px; }

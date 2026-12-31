@@ -1,5 +1,9 @@
 import { hasImageSignature, IMAGE_TYPES, MAX_IMAGE_BYTES } from './scoring/types';
 import type { TaskImage } from './scoring/types';
+import { imageBucket, supabase } from './accounts/client';
+import { createContext } from 'react';
+
+export const PromptImageOwner = createContext<string | undefined>(undefined);
 
 export function imageSource(image: TaskImage): string {
   return `data:${image.mime_type};base64,${image.data}`;
@@ -48,13 +52,35 @@ async function imageRequest<T>(mode: IDBTransactionMode, operation: (store: IDBO
   }
 }
 
-export async function storePromptImage(image: TaskImage): Promise<string> {
+export async function uploadAccountImage(owner: string, id: string, image: TaskImage): Promise<void> {
+  if (!supabase || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Invalid image reference.');
+  const bytes = Uint8Array.from(atob(image.data), value => value.charCodeAt(0));
+  if (bytes.length > MAX_IMAGE_BYTES || !IMAGE_TYPES.includes(image.mime_type) || !hasImageSignature(bytes, image.mime_type)) {
+    throw new Error('An attachment is invalid. Use a valid PNG, JPEG, or WebP up to 2 MB.');
+  }
+  const bucket = supabase.storage.from(imageBucket);
+  const path = `${owner}/${id}`;
+  const { error } = await bucket.upload(path, new Blob([bytes], { type: image.mime_type }), { upsert: false });
+  if (!error) return;
+  // A previous attempt may have uploaded the immutable file before committing the workspace.
+  const existing = await loadPromptImage(id, owner).catch(() => undefined);
+  if (existing?.mime_type !== image.mime_type || existing?.data !== image.data) throw error;
+}
+
+export async function storePromptImage(image: TaskImage, owner?: string): Promise<string> {
   const id = crypto.randomUUID();
-  await imageRequest('readwrite', store => store.put(image, id));
+  if (owner) await uploadAccountImage(owner, id, image);
+  else await imageRequest('readwrite', store => store.put(image, id));
   return id;
 }
 
-export function loadPromptImage(id: string): Promise<TaskImage | undefined> {
+export async function loadPromptImage(id: string, owner?: string): Promise<TaskImage | undefined> {
+  if (owner) {
+    if (!supabase || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return undefined;
+    const { data, error } = await supabase.storage.from(imageBucket).download(`${owner}/${id}`);
+    if (error) throw error;
+    return readPromptImage(new File([data], id, { type: data.type }));
+  }
   return imageRequest('readonly', store => store.get(id));
 }
 

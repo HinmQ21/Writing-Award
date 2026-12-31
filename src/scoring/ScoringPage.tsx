@@ -5,6 +5,7 @@ import { readEssayFile, UPLOAD_ACCEPT } from '../uploads';
 import TaskFields, { CATEGORY_LABELS, TASK_LABELS } from './TaskFields';
 import { PromptImageField, PromptImagePreview, useStoredPromptImage } from '../PromptImageField';
 import { readPracticeDraft } from '../practiceDrafts';
+import type { DraftStore } from '../practiceDrafts';
 import CorrectionsPanel from './CorrectionsPanel';
 import type { CorrectionsResult, ReviewPassage } from './corrections';
 import { displayDate, essaySource, practiceTaskType } from '../model';
@@ -37,12 +38,12 @@ function inputFromEssay(source: ScoringSource): ScoringInput {
   };
 }
 
-function initialDraft(prefill?: ScoringEssay | null): { input: ScoringInput; imageId?: string; sourceId?: string } {
+function initialDraft(draftKey: string, prefill?: ScoringEssay | null): { input: ScoringInput; imageId?: string; sourceId?: string } {
   // An explicit journal selection should always reflect the current saved version.
   if (prefill) return { input: inputFromEssay(prefill), imageId: prefill.imageId, sourceId: prefill.id };
   const empty = blankInput();
   try {
-    const stored = JSON.parse(sessionStorage.getItem(DRAFT) || 'null');
+    const stored = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
     if (stored && TASK_TYPES.includes(stored.task_type) && typeof stored.question === 'string' && typeof stored.essay === 'string') {
       return {
         imageId: typeof stored.imageId === 'string' ? stored.imageId : undefined,
@@ -73,12 +74,13 @@ function MarkedEssay({ text, quote, passage }: { text: string; quote: string; pa
   return <article className="scoring-original" lang="en">{index < 0 ? text : <>{text.slice(0, index)}<mark ref={mark}>{text.slice(index, end)}</mark>{text.slice(end)}</>}</article>;
 }
 
-export default function ScoringPage({ prefill, essays = [], prompts = [] }: { prefill?: ScoringEssay | null; essays?: Essay[]; prompts?: WritingPrompt[] }) {
+export default function ScoringPage({ prefill, essays = [], prompts = [], draftStore, accountId }: { prefill?: ScoringEssay | null; essays?: Essay[]; prompts?: WritingPrompt[]; draftStore?: DraftStore; accountId?: string }) {
   const [picker, setPicker] = useState(false);
   const [journalQuery, setJournalQuery] = useState('');
   const [journalTask, setJournalTask] = useState(0);
   const journalMatches = essays.filter(essay => (!journalTask || essay.task === journalTask) && `${prompts.find(prompt => prompt.id === essay.promptId)?.question ?? ''} ${essay.title} ${essay.text} Version ${essay.versionNumber ?? ''}`.toLocaleLowerCase().includes(journalQuery.toLocaleLowerCase().trim()));
-  const [initial] = useState(() => initialDraft(prefill));
+  const draftKey = accountId ? `${DRAFT}:${accountId}` : DRAFT;
+  const [initial] = useState(() => initialDraft(draftKey, prefill));
   const [input, setInput] = useState(initial.input);
   const [sourceId, setSourceId] = useState(initial.sourceId);
   const [imageId, setImageId] = useState(initial.imageId);
@@ -119,11 +121,11 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
   }, []);
   useEffect(() => {
     const timer = setTimeout(() => {
-      try { sessionStorage.setItem(DRAFT, JSON.stringify({ ...input, prefill_id: sourceId, imageId })); }
+      try { sessionStorage.setItem(draftKey, JSON.stringify({ ...input, prefill_id: sourceId, imageId })); }
       catch { setStorageNotice('Couldn\'t save the draft locally. Please keep a backup before closing this page.'); }
     }, 350);
     return () => clearTimeout(timer);
-  }, [input, sourceId, imageId]);
+  }, [input, sourceId, imageId, draftKey]);
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => setElapsed(s => s + 1), 1000);
@@ -170,7 +172,7 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
   }
 
   function usePracticeDraft() {
-    const draft = readPracticeDraft();
+    const draft = readPracticeDraft(draftStore);
     if (!draft.text.trim()) {
       setFileNotice('No drafts in your writing journal yet. Feel free to paste or upload an essay.');
       return;

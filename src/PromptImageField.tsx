@@ -1,22 +1,23 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Clipboard, ImagePlus, X } from 'lucide-react';
-import { deletePromptImage, imageSource, loadPromptImage, readPromptImage, storePromptImage } from './promptImages';
+import { deletePromptImage, imageSource, loadPromptImage, PromptImageOwner, readPromptImage, storePromptImage } from './promptImages';
 import { IMAGE_TYPES } from './scoring/types';
 import type { TaskImage } from './scoring/types';
 import './promptImages.css';
 
 export function useStoredPromptImage(id?: string) {
+  const owner = useContext(PromptImageOwner);
   const [loaded, setLoaded] = useState<{ id: string; image?: TaskImage }>();
   useEffect(() => {
     if (!id) return;
     let active = true;
-    loadPromptImage(id).then(
+    loadPromptImage(id, owner).then(
       image => { if (active) setLoaded({ id, image }); },
       () => { if (active) setLoaded({ id }); },
     );
     return () => { active = false; };
-  }, [id]);
+  }, [id, owner]);
   const loading = !!id && loaded?.id !== id;
   const image = id && loaded?.id === id ? loaded.image : undefined;
   return { loading, image, missing: !!id && !loading && !image };
@@ -180,6 +181,7 @@ export function PromptImageField({ value, onChange, onReading, disabled, loading
 }
 
 export function StoredPromptImageField({ id, onChange, ...props }: Omit<ImageFieldProps, 'value' | 'onChange' | 'loading' | 'missing'> & { id?: string; onChange: (id?: string) => void }) {
+  const owner = useContext(PromptImageOwner);
   const state = useStoredPromptImage(id);
   const mounted = useRef(false);
   useEffect(() => {
@@ -190,10 +192,10 @@ export function StoredPromptImageField({ id, onChange, ...props }: Omit<ImageFie
     onChange={async image => {
       let nextId: string | undefined;
       if (image) {
-        try { nextId = await storePromptImage(image); }
-        catch { throw new Error('Browser storage could not save the image. Free some space or use another browser and try again.'); }
+        try { nextId = await storePromptImage(image, owner); }
+        catch { throw new Error(owner ? 'Could not upload the image. Check your connection and storage and try again.' : 'Browser storage could not save the image. Free some space or try another browser.'); }
       }
       if (mounted.current) onChange(nextId);
-      else if (nextId) await deletePromptImage(nextId).catch(() => {});
+      else if (nextId && !owner) await deletePromptImage(nextId).catch(() => {});
     }} />;
 }
