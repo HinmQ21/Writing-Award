@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ArrowRight, BookOpenCheck, Check, CheckCheck, ChevronDown, Download, FileText, ImagePlus, Info, MessageSquareQuote, NotebookPen, Pencil, ScanText, ShieldCheck, Upload, X } from 'lucide-react';
+import { ArrowRight, BookOpenCheck, Check, CheckCheck, ChevronDown, Download, FileText, Info, MessageSquareQuote, NotebookPen, Pencil, ScanText, ShieldCheck, Upload } from 'lucide-react';
 import { readEssayFile, UPLOAD_ACCEPT } from '../uploads';
-import ChoiceSelect from './ChoiceSelect';
+import TaskFields, { CATEGORY_LABELS, TASK_LABELS } from './TaskFields';
+import { PromptImageField, PromptImagePreview, useStoredPromptImage } from '../PromptImageField';
+import { readPracticeDraft } from '../practiceDrafts';
 import CorrectionsPanel from './CorrectionsPanel';
 import type { CorrectionsResult, ReviewPassage } from './corrections';
-import { displayDate, DRAFT_KEY } from '../model';
+import { displayDate, essaySource, practiceTaskType } from '../model';
 import type { Essay, ScoringEssay, WritingPrompt } from '../model';
-import { allowedCategories, countWords, criterionKeys, TASK_TYPES } from './types';
-import type { CriterionKey, ScoringInput, ScoringResult, TaskImage, TaskType } from './types';
-import { readTaskImage, submitScoring } from './client';
+import { countWords, criterionKeys, IMAGE_TYPES, normalizeCategory, TASK_TYPES } from './types';
+import type { CriterionKey, ScoringInput, ScoringResult, TaskType } from './types';
+import { submitScoring } from './client';
 import './scoring.css';
 
 const DRAFT = 'writing-award:scoring-draft:v1';
-const TASK_LABELS: Record<TaskType, string> = { academic_task_1: 'Academic · Task 1', academic_task_2: 'Academic · Task 2', general_task_1: 'General Training · Task 1', general_task_2: 'General Training · Task 2' };
-const CATEGORY_LABELS: Record<string, string> = { bar_chart: 'Bar chart', pie_chart: 'Pie chart', process: 'Process', map: 'Map', line_graph: 'Line chart', table: 'Data table', mixed_chart: 'Mixed charts', advantages_disadvantages: 'Pros & cons', causes: 'Causes', effects_solutions: 'Impact & solutions', discussion: 'Discussion', opinion: 'Opinion', mixed: 'Multiple requirements', other: 'Other type' };
 const CRITERIA: Record<CriterionKey, { name: string; description: string; short: string }> = {
   task_achievement: { name: 'Task Achievement', description: 'Task fulfillment', short: 'TA' },
   task_response: { name: 'Task Response', description: 'Content & development', short: 'TR' },
@@ -24,14 +24,41 @@ const CRITERIA: Record<CriterionKey, { name: string; description: string; short:
 };
 const STATUS_LABELS = { scored: 'Evidence verified', partial: 'Partial evaluation', needs_input: 'More info needed', review_required: 'Needs review' };
 const blankInput = (): ScoringInput => ({ task_type: 'academic_task_2', question_category: 'auto', question: '', essay: '', task_image: null, rubric_version: 'ielts_official_v1' });
-function initialDraft(prefill?: ScoringEssay | null): ScoringInput {
+type ScoringSource = Pick<ScoringEssay, 'task' | 'taskType' | 'category' | 'question' | 'text' | 'imageId'> & { id?: string };
+
+function inputFromEssay(source: ScoringSource): ScoringInput {
+  const taskType = practiceTaskType(source.task, source.taskType);
+  return {
+    ...blankInput(),
+    task_type: taskType,
+    question_category: normalizeCategory(taskType, source.category),
+    question: source.question ?? '',
+    essay: source.text,
+  };
+}
+
+function initialDraft(prefill?: ScoringEssay | null): { input: ScoringInput; imageId?: string; sourceId?: string } {
+  // An explicit journal selection should always reflect the current saved version.
+  if (prefill) return { input: inputFromEssay(prefill), imageId: prefill.imageId, sourceId: prefill.id };
   const empty = blankInput();
   try {
     const stored = JSON.parse(sessionStorage.getItem(DRAFT) || 'null');
-    if ((!prefill || stored?.prefill_id === prefill.id) && stored && TASK_TYPES.includes(stored.task_type) && typeof stored.question === 'string' && typeof stored.essay === 'string') return { ...empty, task_type: stored.task_type, question: stored.question.slice(0, 12_000), essay: stored.essay.slice(0, 100_000) };
+    if (stored && TASK_TYPES.includes(stored.task_type) && typeof stored.question === 'string' && typeof stored.essay === 'string') {
+      return {
+        imageId: typeof stored.imageId === 'string' ? stored.imageId : undefined,
+        sourceId: typeof stored.prefill_id === 'string' ? stored.prefill_id : undefined,
+        input: {
+          ...empty,
+          task_type: stored.task_type,
+          question_category: normalizeCategory(stored.task_type, stored.question_category),
+          question: stored.question.slice(0, 12_000),
+          essay: stored.essay.slice(0, 100_000),
+          task_image: IMAGE_TYPES.includes(stored.task_image?.mime_type) && typeof stored.task_image.data === 'string' ? stored.task_image : null,
+        },
+      };
+    }
   } catch { /* Start with an editable empty draft if session storage is unavailable. */ }
-  if (prefill) return { ...empty, essay: prefill.text, question: prefill.question ?? '', task_type: prefill.task === 1 ? 'academic_task_1' : 'academic_task_2' };
-  return empty;
+  return { input: empty };
 }
 function exportResult(result: ScoringResult, corrections: CorrectionsResult | null) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(corrections ? { ...result, corrections } : result, null, 2)], { type: 'application/json' }));
@@ -51,13 +78,18 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
   const [journalQuery, setJournalQuery] = useState('');
   const [journalTask, setJournalTask] = useState(0);
   const journalMatches = essays.filter(essay => (!journalTask || essay.task === journalTask) && `${prompts.find(prompt => prompt.id === essay.promptId)?.question ?? ''} ${essay.title} ${essay.text} Version ${essay.versionNumber ?? ''}`.toLocaleLowerCase().includes(journalQuery.toLocaleLowerCase().trim()));
-  const [input, setInput] = useState(() => initialDraft(prefill));
-  const [sourceId, setSourceId] = useState(prefill?.id ?? null);
+  const [initial] = useState(() => initialDraft(prefill));
+  const [input, setInput] = useState(initial.input);
+  const [sourceId, setSourceId] = useState(initial.sourceId);
+  const [imageId, setImageId] = useState(initial.imageId);
+  const savedImage = useStoredPromptImage(imageId);
   const [result, setResult] = useState<ScoringResult | null>(null);
   const [submitted, setSubmitted] = useState<ScoringInput | null>(null);
   const [editing, setEditing] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [reading, setReading] = useState(false);
+  const [essayReading, setReading] = useState(false);
+  const [imageReading, setImageReading] = useState(false);
+  const reading = essayReading || imageReading || savedImage.loading;
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState<string[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
@@ -68,13 +100,11 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
   const [feedbackView, setFeedbackView] = useState<'assessment' | 'corrections'>('assessment');
   const [fileNotice, setFileNotice] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
-  const [imageName, setImageName] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const imageRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLHeadingElement>(null);
   const words = countWords(input.essay), minimum = input.task_type.endsWith('_1') ? 150 : 250;
@@ -89,11 +119,11 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
   }, []);
   useEffect(() => {
     const timer = setTimeout(() => {
-      try { sessionStorage.setItem(DRAFT, JSON.stringify({ task_type: input.task_type, question: input.question, essay: input.essay, prefill_id: sourceId })); }
+      try { sessionStorage.setItem(DRAFT, JSON.stringify({ ...input, prefill_id: sourceId, imageId })); }
       catch { setStorageNotice('Couldn\'t save the draft locally. Please keep a backup before closing this page.'); }
     }, 350);
     return () => clearTimeout(timer);
-  }, [input.task_type, input.question, input.essay, sourceId]);
+  }, [input, sourceId, imageId]);
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => setElapsed(s => s + 1), 1000);
@@ -103,7 +133,10 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
     setInput(old => ({ ...old, [key]: value }));
     setInvalid(old => old.filter(name => name !== key)); setError('');
   }
-  function changeTask(task: TaskType) { setInput(old => ({ ...old, task_type: task, question_category: task === 'general_task_1' ? null : 'auto', task_image: null })); setImageName(''); setError(''); }
+  function changeTask(task: TaskType) {
+    setInput(old => ({ ...old, task_type: task, question_category: normalizeCategory(task) }));
+    setError('');
+  }
   async function importEssay(file?: File) {
     if (!file || busyRef.current) return;
     uploadController.current?.abort(); const upload = new AbortController(); uploadController.current = upload;
@@ -112,13 +145,6 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
     catch (err) { if (!upload.signal.aborted) setError(err instanceof Error ? err.message : 'Could not read the essay file.'); }
     finally { if (uploadController.current === upload) { setReading(false); if (fileRef.current) fileRef.current.value = ''; } }
   }
-  async function importImage(file?: File) {
-    if (!file || busyRef.current) return;
-    setReading(true); setError('');
-    try { const image = await readTaskImage(file); change('task_image', image); setImageName(file.name); }
-    catch (err) { setError(err instanceof Error ? err.message : 'Could not read the image.'); }
-    finally { setReading(false); if (imageRef.current) imageRef.current.value = ''; }
-  }
   async function submit(event: FormEvent) {
     event.preventDefault(); if (busyRef.current || reading) return;
     const fields = [!input.question.trim() && 'question', !input.essay.trim() && 'essay'].filter(Boolean) as string[];
@@ -126,7 +152,7 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
     busyRef.current = true; setBusy(true); setElapsed(0); setError(''); setInvalid([]);
     const abort = new AbortController(); controller.current = abort;
     try {
-      const snapshot = structuredClone(input);
+      const snapshot = structuredClone({ ...input, task_image: input.task_image ?? savedImage.image ?? null });
       const response = await submitScoring(snapshot, abort.signal);
       if (abort.signal.aborted) return;
       setResult(response); setSubmitted(snapshot); setSelected(criterionKeys(snapshot.task_type)[0]); setQuote(''); setPassage(null); setCorrections(null); setFeedbackView('assessment'); setEditing(false);
@@ -134,12 +160,31 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
     } catch (err) { if (!abort.signal.aborted) { setError(err instanceof Error ? err.message : 'Couldn\'t grade this essay. Please try again.'); requestAnimationFrame(() => errorRef.current?.focus()); } }
     finally { if (controller.current === abort) { busyRef.current = false; setBusy(false); } }
   }
-  function usePracticeDraft() {
-    try { const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); if (typeof draft.text === 'string' && draft.text.trim()) { setInput({ ...blankInput(), task_type: draft.task === 1 ? 'academic_task_1' : 'academic_task_2', essay: draft.text.slice(0, 100_000), question: typeof draft.question === 'string' ? draft.question.slice(0, 12_000) : '' }); setSourceId(null); setImageName(''); setFileNotice(draft.question ? 'Loaded the practice draft and its prompt. Check the details before grading.' : 'Loaded draft from your writing journal. Please add the prompt before grading.'); } else setFileNotice('No drafts in your writing journal yet. Feel free to paste or upload an essay.'); }
-    catch { setError('Could not read the draft. You can paste your essay directly.'); }
+  function loadSource(source: ScoringSource) {
+    setInput(inputFromEssay(source));
+    setSourceId(source.id || undefined);
+    setImageId(source.imageId);
+    setPicker(false);
+    setError('');
+    setInvalid([]);
   }
-  const displayInput = !editing && submitted ? submitted : input;
-  const image = displayInput.task_image;
+
+  function usePracticeDraft() {
+    const draft = readPracticeDraft();
+    if (!draft.text.trim()) {
+      setFileNotice('No drafts in your writing journal yet. Feel free to paste or upload an essay.');
+      return;
+    }
+    const prompt = prompts.find(item => item.id === draft.promptId);
+    const taskType = prompt?.taskType ?? draft.taskType;
+    loadSource({
+      text: draft.text, task: draft.task,
+      taskType, category: prompt ? prompt.category : draft.category,
+      question: prompt?.question ?? draft.question, imageId: prompt?.imageId ?? draft.imageId,
+    });
+    setFileNotice('Loaded the practice draft. Check the prompt details before grading.');
+  }
+  const image = submitted?.task_image;
   return <div className="scoring-page">
     <div className="scoring-intro"><span className="scoring-intro-icon"><BookOpenCheck size={22} aria-hidden="true" /></span><p>A clearer perspective on your writing.<br /><strong>4 IELTS criteria · Feedback backed by evidence from your original text.</strong></p></div>
     <div className={`scoring-workspace ${result && !editing ? 'is-reviewing' : ''}`}>
@@ -149,11 +194,25 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
           {configured === false && <div className="scoring-notice"><Info size={18} aria-hidden="true" /><p>Grading service is disabled. Please configure GEMINI_API_KEY on the server and restart the app.</p></div>}
           {error && <div ref={errorRef} className="scoring-error" tabIndex={-1} role="alert"><strong>Unable to grade essay</strong><p>{error}</p>{invalid.map(field => <a key={field} href={`#scoring-${field}`} onClick={e => { e.preventDefault(); document.getElementById(`scoring-${field}`)?.focus(); }}>Add {field === 'question' ? 'the prompt' : 'your essay'} <ArrowRight size={14} aria-hidden="true" /></a>)}</div>}
           <fieldset disabled={busy || reading} className="scoring-fields">
-            <div className="scoring-journal-picker"><button type="button" className="button secondary" aria-expanded={picker} onClick={() => setPicker(!picker)}><NotebookPen size={17} aria-hidden="true" /> Select from journal <ChevronDown size={16} aria-hidden="true" /></button>{picker && <div><label><span className="sr-only">Find an entry in your journal to grade</span><input type="search" value={journalQuery} onChange={event => setJournalQuery(event.target.value)} placeholder="Search by title or content…" /></label><div className="journal-picker-filters" aria-label="Filter journal entries">{[0, 1, 2].map(task => <button type="button" key={task} aria-pressed={journalTask === task} onClick={() => setJournalTask(task)}>{task ? `Task ${task}` : 'All entries'}</button>)}</div><p className="scoring-help">Selecting a version loads its original text and saved prompt, when available. Check the exam type and add any required image. Your journal stays unchanged.</p><div className="journal-picker-list">{journalMatches.length ? journalMatches.map(essay => <button type="button" key={essay.id} onClick={() => { setSourceId(essay.id); setInput({ ...blankInput(), task_type: essay.task === 1 ? 'academic_task_1' : 'academic_task_2', essay: essay.text, question: prompts.find(prompt => prompt.id === essay.promptId)?.question ?? '' }); setImageName(''); setPicker(false); setError(''); setInvalid([]); setFileNotice(`Selected “${essay.title}”. Check the original prompt and exam type before grading.`); requestAnimationFrame(() => document.getElementById('scoring-question')?.focus()); }}><FileText size={18} aria-hidden="true" /><span><strong>{essay.versionNumber ? `Version ${essay.versionNumber} · ` : ''}{essay.title}</strong><small>Task {essay.task} · {essay.words} words · {displayDate(essay.date)}{essay.sample ? ' · Sample essay' : ''}</small></span><ArrowRight size={17} aria-hidden="true" /></button>) : <p className="scoring-help">{essays.length ? 'No matching essays found. Try another keyword or select All entries.' : 'Your journal is empty. You can paste or upload your essay below.'}</p>}</div></div>}</div>
-            <div className="scoring-selects"><ChoiceSelect label="Task type" value={input.task_type} onChange={value => changeTask(value as TaskType)} options={TASK_TYPES.map(task => ({ value: task, label: TASK_LABELS[task], description: task.endsWith('_2') ? 'Essay · Suggested 250+ words' : task === 'general_task_1' ? 'Letter · Suggested 150+ words' : 'Chart/Visual description · Suggested 150+ words' }))} />{input.task_type === 'general_task_1' ? <div className="scoring-field">Prompt type<span className="scoring-letter-label">Letter writing · Requirements detected automatically</span></div> : <ChoiceSelect label="Prompt type" value={input.question_category || 'auto'} onChange={value => change('question_category', value as ScoringInput['question_category'])} options={[{ value: 'auto', label: 'Auto-detect', description: 'Let AI analyze requirements from the original prompt' }, ...allowedCategories(input.task_type).map(category => ({ value: category, label: CATEGORY_LABELS[category] }))]} />}</div>
-            <label className="scoring-field" htmlFor="scoring-question">Writing prompt <span className="scoring-field-hint">Include all prompt instructions</span></label><textarea id="scoring-question" className="scoring-question" lang="en" rows={4} value={input.question} maxLength={12_000} onChange={e => change('question', e.target.value)} placeholder="Paste your IELTS Writing prompt here…" aria-invalid={invalid.includes('question')} aria-describedby={invalid.includes('question') ? 'question-error' : undefined} />
-            {invalid.includes('question') && <p className="scoring-field-error" id="question-error">Please enter a prompt to grade.</p>}
-            {input.task_type === 'academic_task_1' && <div className="scoring-image-field"><div className="scoring-image-label"><span>Prompt image <small>PNG, JPEG, WebP · max 2 MB</small></span><button className="button secondary" type="button" onClick={() => imageRef.current?.click()}><ImagePlus size={16} aria-hidden="true" />{input.task_image ? 'Change image' : 'Add prompt image'}</button></div>{input.task_image ? <ImagePreview image={input.task_image} name={imageName} onRemove={() => { change('task_image', null); setImageName(''); }} /> : <p className="scoring-help">Without an image, we can still give language feedback, but full Task Achievement and overall band scores won't be available.</p>}</div>}
+            <div className="scoring-journal-picker"><button type="button" className="button secondary" aria-expanded={picker} onClick={() => setPicker(!picker)}><NotebookPen size={17} aria-hidden="true" /> Select from journal <ChevronDown size={16} aria-hidden="true" /></button>{picker && <div><label><span className="sr-only">Find an entry in your journal to grade</span><input type="search" value={journalQuery} onChange={event => setJournalQuery(event.target.value)} placeholder="Search by title or content…" /></label><div className="journal-picker-filters" aria-label="Filter journal entries">{[0, 1, 2].map(task => <button type="button" key={task} aria-pressed={journalTask === task} onClick={() => setJournalTask(task)}>{task ? `Task ${task}` : 'All entries'}</button>)}</div><p className="scoring-help">Selecting a version loads its original text and saved prompt, when available. Check the exam type and add any required image. Your journal stays unchanged.</p><div className="journal-picker-list">{journalMatches.length ? journalMatches.map(essay => <button type="button" key={essay.id} onClick={() => {
+              loadSource(essaySource(essay, { prompts }));
+              setFileNotice(`Selected “${essay.title}”. Check the original prompt and exam type before grading.`);
+              requestAnimationFrame(() => document.getElementById('scoring-question')?.focus());
+             }}><FileText size={18} aria-hidden="true" /><span><strong>{essay.versionNumber ? `Version ${essay.versionNumber} · ` : ''}{essay.title}</strong><small>Task {essay.task} · {essay.words} words · {displayDate(essay.date)}{essay.sample ? ' · Sample essay' : ''}</small></span><ArrowRight size={17} aria-hidden="true" /></button>) : <p className="scoring-help">{essays.length ? 'No matching essays found. Try another keyword or select All entries.' : 'Your journal is empty. You can paste or upload your essay below.'}</p>}</div></div>}</div>
+            <TaskFields taskType={input.task_type} category={input.question_category} onTaskChange={changeTask}
+              onCategoryChange={category => change('question_category', category)} />
+            <PromptImageField value={input.task_image ?? savedImage.image} loading={savedImage.loading} missing={savedImage.missing}
+              disabled={busy || essayReading} onReading={setImageReading} onChange={taskImage => {
+                setImageId(undefined);
+                change('task_image', taskImage);
+              }}
+              note={input.task_type === 'academic_task_1' ? "Without an image, we can still give language feedback, but full Task Achievement and overall band scores won't be available." : undefined}>
+              <label className="scoring-field" htmlFor="scoring-question">Writing prompt <span className="scoring-field-hint">Include all prompt instructions</span></label>
+              <textarea id="scoring-question" className="scoring-question" lang="en" rows={4} value={input.question} maxLength={12_000}
+                onChange={e => change('question', e.target.value)} placeholder="Paste your IELTS Writing prompt here…"
+                aria-invalid={invalid.includes('question')} aria-describedby={invalid.includes('question') ? 'question-error' : undefined} />
+              {invalid.includes('question') && <p className="scoring-field-error" id="question-error">Please enter a prompt to grade.</p>}
+            </PromptImageField>
             <div className="scoring-essay-label"><label htmlFor="scoring-essay">Original essay</label><button className="text-button" type="button" onClick={() => fileRef.current?.click()}><Upload size={15} aria-hidden="true" /> Upload essay</button></div>
             <div className="scoring-editor"><textarea id="scoring-essay" lang="en" spellCheck={false} rows={11} value={input.essay} maxLength={100_000} onChange={e => change('essay', e.target.value)} placeholder="Write or paste your English essay…" aria-invalid={invalid.includes('essay')} aria-describedby="scoring-word-count scoring-word-note" /><div className="scoring-editor-footer"><span><FileText size={13} aria-hidden="true" /> Original essay preserved</span><span id="scoring-word-count"><strong>{words}</strong> words <span>/ suggested {minimum}+</span></span></div></div>
             {invalid.includes('essay') && <p className="scoring-field-error">Please enter an essay to evaluate.</p>}
@@ -162,9 +221,8 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
             <button className="text-button scoring-take-draft" type="button" onClick={usePracticeDraft}><NotebookPen size={15} aria-hidden="true" /> Get draft from writing corner</button>
           </fieldset>
           <input ref={fileRef} type="file" className="sr-only" tabIndex={-1} accept={UPLOAD_ACCEPT} aria-label="Upload essay to grade" disabled={busy || reading} onChange={e => void importEssay(e.target.files?.[0])} />
-          <input ref={imageRef} type="file" className="sr-only" tabIndex={-1} accept="image/png,image/jpeg,image/webp" aria-label="Upload Academic Task 1 prompt image" disabled={busy || reading} onChange={e => void importImage(e.target.files?.[0])} />
           <div className="scoring-submit-area"><button className="button primary scoring-submit" type="submit" disabled={busy || reading || configured === false}>{busy ? <><span className="spinner" /> Grading essay...</> : reading ? 'Reading file...' : <><BookOpenCheck size={19} aria-hidden="true" /> Score IELTS essay <ArrowRight size={18} aria-hidden="true" /></>}</button>{busy && <button type="button" className="text-button" onClick={() => { controller.current?.abort(); setBusy(false); busyRef.current = false; setFileNotice('Stopped waiting for results. Your draft is still here.'); }}>Stop waiting</button>}<p className="scoring-privacy"><ShieldCheck size={14} aria-hidden="true" /><span>During grading, the prompt, essay, and image are sent to Gemini. Results are estimated bands, not official IELTS scores.</span></p>{storageNotice && <p className="scoring-help" role="status">{storageNotice}</p>}</div>
-        </form> : submitted && <div className="scoring-source"><div className="scoring-source-meta"><span>{TASK_LABELS[submitted.task_type]}</span><span>{countWords(submitted.essay)} words</span></div><details className="scoring-source-question"><summary>Original prompt <ChevronDown size={16} aria-hidden="true" /></summary><p lang="en">{submitted.question}</p>{image && <ImagePreview image={image} />}</details><p className="scoring-source-hint"><ScanText size={15} aria-hidden="true" /> Select a quote in the feedback to view it in the essay.</p><MarkedEssay text={submitted.essay} quote={quote} passage={passage} /></div>}
+        </form> : submitted && <div className="scoring-source"><div className="scoring-source-meta"><span>{TASK_LABELS[submitted.task_type]}</span><span>{countWords(submitted.essay)} words</span></div><details className="scoring-source-question"><summary>Original prompt <ChevronDown size={16} aria-hidden="true" /></summary><p lang="en">{submitted.question}</p>{image && <PromptImagePreview image={image} />}</details><p className="scoring-source-hint"><ScanText size={15} aria-hidden="true" /> Select a quote in the feedback to view it in the essay.</p><MarkedEssay text={submitted.essay} quote={quote} passage={passage} /></div>}
       </section>
       <aside className="scoring-feedback" aria-label="IELTS grading results">
         {busy ? <div className="scoring-wait" role="status"><img src="/capy-scholar.png" alt="" width="112" height="112" /><h2>Reading every single word.</h2><p>The prompt is analyzed, and the essay is checked against 4 criteria and verified with evidence before returning results.</p><div className="scoring-wait-line"><span className="spinner" /><span>Processing · {elapsed} seconds</span></div><small>Grading may take a bit longer when extra checks are needed. You can stop waiting and keep your draft.</small></div> : result ? <div className="scoring-result">
@@ -224,9 +282,7 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
     </div>
   </div>;
 }
-function ImagePreview({ image, name, onRemove }: { image: TaskImage; name?: string; onRemove?: () => void }) {
-  return <div className="scoring-image-preview"><a href={`data:${image.mime_type};base64,${image.data}`} target="_blank" rel="noreferrer" aria-label="Open prompt image in original size"><img src={`data:${image.mime_type};base64,${image.data}`} alt="Chart, table, map, or process in the prompt" /></a>{name && <span>{name}</span>}{onRemove && <button type="button" className="icon-button" onClick={onRemove} aria-label="Remove prompt image"><X size={17} aria-hidden="true" /></button>}</div>;
-}
+
 function SproutIcon() { return <Check size={19} aria-hidden="true" />; }
 function CriterionDetail({ result, selected, onQuote, selectedQuote }: { result: ScoringResult; selected: CriterionKey; onQuote: (quote: string) => void; selectedQuote: string }) {
   const criterion = result.criteria?.[selected];

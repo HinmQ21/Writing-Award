@@ -152,6 +152,8 @@ describe('scoring API and provider boundary', () => {
   it('validates image bytes, MIME, task and payload rather than trusting the file extension', () => {
     expect(() => parseInput({ ...input, task_type: 'academic_task_1', task_image: { mime_type: 'image/png', data: Buffer.from('fake png').toString('base64') } })).toThrow('Prompt image');
     expect(() => parseInput({ ...input, task_type: 'academic_task_1', task_image: { mime_type: 'image/png', data: '!!!' } })).toThrow('base64');
-    expect(() => parseInput({ ...input, task_image: { mime_type: 'image/png', data: 'AAAA' } })).toThrow('Academic Task 1');
+    expect(() => parseInput({ ...input, task_image: { mime_type: 'image/png', data: 'AAAA' } })).toThrow('Prompt image');
+    const task_image = { mime_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrfoAAAAASUVORK5CYII=' };
+    expect(parseInput({ ...input, task_image }).task_image).toEqual(task_image);
   });
 });

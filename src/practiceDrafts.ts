@@ -1,5 +1,6 @@
 import { DRAFT_KEY, MAX_VERSION_NAME_LENGTH, PROMPT_DRAFTS_KEY } from './model';
 import type { PromptSelection, Task } from './model';
+import { normalizeCategory, TASK_TYPES } from './scoring/types';
 export type PracticeDraft = PromptSelection & { text: string; task: Task; name: string };
 export const blankPractice = (task: Task = 2, promptId: string | null = null, question = ''): PracticeDraft => ({ text: '', name: '', task, promptId, question, source: promptId ? 'saved' : 'new' });
 export const draftScope = (draft: PracticeDraft) => draft.promptId ? `prompt:${draft.promptId}` : draft.source === 'saved' ? `saved:${draft.task}` : 'new';
@@ -17,6 +18,10 @@ function parseDraft(value: unknown): PracticeDraft | null {
     question: typeof draft.question === 'string' ? draft.question.slice(0, 12_000) : '',
     promptId: typeof draft.promptId === 'string' ? draft.promptId : null,
     source: draft.source === 'saved' || draft.promptId ? 'saved' : 'new',
+    ...(draft.taskType && TASK_TYPES.includes(draft.taskType) ? {
+      taskType: draft.taskType, category: normalizeCategory(draft.taskType, draft.category),
+    } : {}),
+    ...(typeof draft.imageId === 'string' ? { imageId: draft.imageId } : {}),
   };
 }
 function bank(): Record<string, PracticeDraft> {

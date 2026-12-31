@@ -100,6 +100,89 @@ test('carries the saved prompt and exact version into scoring with no automatic 
   await expect(page.locator('#scoring-question')).toHaveValue(question); await expect(page.locator('#scoring-essay')).toHaveValue(first.trim()); expect(posts).toBe(0);
 });
 
+test('saves a pasted image and prompt type, edits the saved prompt and writing, and carries them into grading', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const chartQuestion = 'The chart shows library visits in three years. Summarise the main features.';
+  const revisedQuestion = 'The chart shows library visits in three years. Compare the main changes.';
+  const revisedWriting = 'Library visits rose steadily each year.';
+  await fresh(page);
+  await page.getByRole('radio', { name: /Task 1/ }).check();
+  await page.getByRole('combobox', { name: /^Prompt type/ }).click();
+  await page.getByRole('option', { name: 'Bar chart', exact: true }).click();
+  const questionField = page.getByLabel('Daily writing prompt', { exact: true });
+  await questionField.fill(chartQuestion);
+
+  const chartImage = await page.evaluate(() => {
+    const chart = document.createElement('canvas');
+    chart.width = 180; chart.height = 100;
+    const ctx = chart.getContext('2d')!;
+    ctx.fillStyle = '#fffdf9'; ctx.fillRect(0, 0, 180, 100);
+    ctx.fillStyle = '#70588f';
+    [27, 41, 65].forEach((height, index) => ctx.fillRect(34 + index * 44, 85 - height, 24, height));
+    return chart.toDataURL('image/png').split(',')[1];
+  });
+  const image = page.getByAltText('Attached prompt image');
+  await questionField.evaluate((element, data) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'chart.png', { type: 'image/png' }));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, chartImage);
+  await expect(image).toBeVisible();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('writing-award:draft:v1') || '{}').imageId)).toBeTruthy();
+  await page.reload();
+  await expect(image).toBeVisible();
+  await expect(page.getByRole('combobox', { name: /^Prompt type/ })).toContainText('Bar chart');
+  await page.getByRole('textbox', { name: /IELTS Writing/ }).fill(first);
+  await save(page);
+  await page.getByRole('textbox', { name: /IELTS Writing/ }).fill(second);
+  await save(page, 'Save another writing');
+
+  await page.goto('/#journal');
+  await page.getByRole('button', { name: 'Edit prompt', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: /^Prompt type/ }).click();
+  await dialog.getByRole('option', { name: 'Line chart', exact: true }).click();
+  await dialog.getByLabel('Writing prompt', { exact: true }).fill(revisedQuestion);
+  await expect(dialog.getByAltText('Attached prompt image')).toBeVisible();
+  await dialog.screenshot({ path: `.impeccable/review/edit-prompt-${info.project.name}.png` });
+  await dialog.getByRole('button', { name: 'Save prompt changes' }).click();
+  await expect(page.locator('.journal-original-prompt')).toHaveText(revisedQuestion);
+  await page.locator('.journal-entry').filter({ hasText: 'Version 1' }).click();
+  await dialog.getByRole('button', { name: 'Edit writing' }).click();
+  await dialog.getByLabel('Saved writing').fill('Discard this change.');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog.locator('.essay-text')).toHaveText(first.trim());
+  await dialog.getByRole('button', { name: 'Edit writing' }).click();
+  await dialog.getByLabel('Saved writing').fill(revisedWriting);
+  await dialog.getByRole('button', { name: 'Save writing changes' }).click();
+  await expect(dialog.locator('.essay-text')).toHaveText(revisedWriting);
+
+  const progress = await page.evaluate(storageKey => JSON.parse(localStorage.getItem(storageKey)!), 'writing-award:v1');
+  expect(progress.essays.map((essay: { text: string }) => essay.text)).toEqual([second.trim(), revisedWriting]);
+  expect(progress.essays[1]).toMatchObject({ versionNumber: 1, rewarded: true, words: 6 });
+  expect(progress.prompts).toHaveLength(1);
+  expect(progress.pieces).toBe(1);
+
+  let requestBody: unknown;
+  await page.route('**/api/score', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { configured: true } });
+    requestBody = route.request().postDataJSON();
+    return route.fulfill({ status: 400, json: { error: 'Test response' } });
+  });
+  await dialog.getByRole('button', { name: 'Grade this piece' }).click();
+  await expect(page.getByRole('combobox', { name: /^Task type/ })).toContainText('Academic · Task 1');
+  await expect(page.getByRole('combobox', { name: /^Prompt type/ })).toContainText('Line chart');
+  await expect(page.locator('#scoring-question')).toHaveValue(revisedQuestion);
+  await expect(image).toBeVisible();
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('writing-award:scoring-draft:v1') || '{}').imageId)).toBeTruthy();
+  await page.reload();
+  await expect(image).toBeVisible();
+  await page.getByRole('button', { name: 'Score IELTS essay' }).click();
+  await expect.poll(() => requestBody).toMatchObject({
+    question: revisedQuestion, essay: revisedWriting, task_type: 'academic_task_1', question_category: 'line_graph', task_image: { mime_type: 'image/png', data: chartImage },
+  });
+});
+
 test('migrates old entries, links them as versions and keeps original text, dates and rewards', async ({ page }) => {
   const progress = createProgress(false), { prompts: _prompts, ...base } = progress;
   const essays = [first, second].map((text, index) => ({ id: `old-${index}`, text: text.trim(), title: `Older entry ${index}`, task: 2, words: 263, date: `2026-10-0${index + 1}T08:00:00Z`, rewarded: index === 0 }));

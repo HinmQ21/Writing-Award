@@ -1,12 +1,14 @@
 # Daily prompts and writing versions
 
-Added 2026-11-15. The daily practice form requires a new question or a saved prompt. One prompt owns many immutable saved versions; writing and uploading use the same save path. The English interface and existing Capy visual system are preserved.
+The daily practice form requires a new question or a saved prompt. One prompt owns many numbered versions. Writing and uploading use the same save path.
 
 ## Storage and migration
 
 The existing `writing-award:v1` storage key is retained so installed data is found. Its payload is now `version: 2`, with `prompts: WritingPrompt[]`. A prompt records `id`, full `question`, Task 1/2 and creation date. Each linked essay records `promptId` and a positive `versionNumber`; its original ID, text, date, word count, reward and sample flag remain independent.
 
 `parseProgress` accepts old version-1 backups, validates them and upgrades to version 2 with no invented prompt assignments. Older essays remain visible under **Older entries without a prompt** and can be linked through **Add a prompt**. Linking preserves their original content/date/reward and assigns the next available version number. Already linked entries are not silently reassigned. Version numbers are stable append order, not a renumbering of historical dates.
+
+Optional exam type, prompt category and image reference belong to the shared prompt. Older prompts default to Academic and automatic category detection. Images use IndexedDB and the backup includes the referenced image data. Each prompt can attach one PNG, JPEG or WebP up to 2 MB using a file, drag and drop, or the clipboard.
 
 Version-2 validation rejects missing prompt references, task mismatches, duplicate IDs and duplicate version numbers. Unreadable progress follows the existing protected backup flow; it is not overwritten with a fresh demo. Older application tabs must be refreshed before saving against version-2 data.
 
@@ -22,7 +24,9 @@ Version-2 validation rejects missing prompt references, task mismatches, duplica
 
 The journal groups versions under their prompt, with question/content/version search and Task filters. The newest group opens first; the first three versions are visible, with older ones available through disclosure. Each version can be opened or scored independently. **Write another version** restores that prompt's unfinished draft or starts a blank one.
 
-Scoring entry from a journal version, the journal picker, Home opt-in or the active practice draft fills the available question automatically. Older unlinked entries still need the question. Task 1/2 practice metadata does not infer Academic versus General Training or retain a chart image: learners must check the exam type and provide the required Academic Task 1 image in the scoring form. Grading/correction engines and their rubrics are unchanged.
+Scoring entry from a journal version, the journal picker, Home opt-in or the active practice draft carries the question, exam type, category and image when available. Older unlinked entries still need the question. Academic Task 1 needs the prompt image for full grading. The scoring form also accepts attachments using the same image controls.
+
+Use **Edit prompt** in the journal to update the question, type or image for all linked versions. Open a version and choose **Edit writing** to update that version's text and word count. Its version number, date and earned reward stay intact.
 
 ## Drafts and backups
 

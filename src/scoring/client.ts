@@ -1,4 +1,4 @@
-import type { ScoringInput, ScoringResult, TaskImage } from './types';
+import type { ScoringInput, ScoringResult } from './types';
 import type { CorrectionsResult } from './corrections';
 
 async function requestWriting(input: ScoringInput, signal: AbortSignal, endpoint: string): Promise<unknown> {
@@ -48,14 +48,4 @@ export async function submitCorrections(input: ScoringInput, signal: AbortSignal
   const result = await requestWriting(input, signal, '/api/corrections') as CorrectionsResult;
   if (!['complete', 'partial'].includes(result.status) || !result.request_id || !Array.isArray(result.items) || !Array.isArray(result.limitations)) throw new Error('The correction review was incomplete. Your band assessment is unchanged; please try again.');
   return result;
-}
-export async function readTaskImage(file: File): Promise<TaskImage> {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || !file.size || file.size > 2 * 1024 * 1024) throw new Error('Choose a PNG, JPEG, or WebP image, up to 2 MB.');
-  const data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = () => reject(new Error('Could not read image. Please choose another file.'));
-    reader.readAsDataURL(file);
-  });
-  return { mime_type: file.type as TaskImage['mime_type'], data };
 }

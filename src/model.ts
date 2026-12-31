@@ -1,3 +1,6 @@
+import { normalizeCategory } from './scoring/types';
+import type { CategorySelection, TaskType } from './scoring/types';
+
 export const TIMEZONE = 'Asia/Ho_Chi_Minh';
 export const STORAGE_KEY = 'writing-award:v1';
 export const DRAFT_KEY = 'writing-award:draft:v1';
@@ -6,9 +9,10 @@ export const MAX_VERSION_NAME_LENGTH = 120;
 export type Task = 1 | 2;
 export type Page = 'home' | 'collection' | 'journal' | 'scoring' | 'settings';
 export type Essay = { id: string; title: string; text: string; task: Task; words: number; date: string; rewarded: boolean; sample?: boolean; promptId?: string; versionNumber?: number };
-export type WritingPrompt = { id: string; question: string; task: Task; createdAt: string };
-export type PromptSelection = { promptId: string | null; question: string; source?: 'new' | 'saved' };
-export type ScoringEssay = Essay & { question?: string };
+export type PromptDetails = { taskType?: TaskType; category?: CategorySelection; imageId?: string };
+export type WritingPrompt = PromptDetails & { id: string; question: string; task: Task; createdAt: string };
+export type PromptSelection = PromptDetails & { promptId: string | null; question: string; source?: 'new' | 'saved' };
+export type ScoringEssay = Essay & PromptDetails & { question?: string };
 export type Progress = {
   version: 2; prompts: WritingPrompt[]; demo: boolean; essays: Essay[]; pieces: number; streak: number; freezes: number;
   stars: number; lastRewardDay: string | null; evaluatedDay: string | null; rainyUntil: string | null; sound: boolean;
@@ -36,27 +40,64 @@ export function activeWorld(pieces: number): number { return Math.min(2, Math.fl
 export function worldPieces(pieces: number, world: number): number { return Math.min(21, Math.max(0, pieces - world * 21)); }
 export function minimumWords(task: Task): number { return task === 1 ? 150 : 250; }
 export function promptTitle(question: string): string { const first = question.trim().split('\n')[0]; return first.length > 110 ? first.slice(0, 107).trimEnd() + '…' : first; }
-export function essaySource(essay: Essay, progress: Progress): ScoringEssay { return { ...essay, question: progress.prompts.find(prompt => prompt.id === essay.promptId)?.question }; }
+export function essaySource(essay: Essay, { prompts }: Pick<Progress, 'prompts'>): ScoringEssay {
+  const prompt = prompts.find(item => item.id === essay.promptId);
+  return { ...essay, question: prompt?.question, taskType: prompt?.taskType, category: prompt?.category, imageId: prompt?.imageId };
+}
+export function practiceTaskType(task: Task, type?: TaskType): TaskType {
+  return type === 'general_task_1' || type === 'general_task_2' ? `general_task_${task}` : `academic_task_${task}`;
+}
 export function nextVersion(progress: Progress, promptId: string): number { return 1 + Math.max(0, ...progress.essays.filter(essay => essay.promptId === promptId).map(essay => essay.versionNumber ?? 0)); }
 function resolvePrompt(progress: Progress, task: Task, selection: PromptSelection, now: Date): WritingPrompt {
   if (selection.promptId) {
     const prompt = progress.prompts.find(prompt => prompt.id === selection.promptId);
     if (!prompt || prompt.task !== task) throw new Error('Choose a saved prompt for the selected task.');
+    if (selection.imageId && prompt.imageId && selection.imageId !== prompt.imageId) {
+      throw new Error('This prompt already received an image in another tab. Edit the prompt in your journal to replace it.');
+    }
+    if (selection.imageId && !prompt.imageId) return { ...prompt, imageId: selection.imageId };
     return prompt;
   }
   if (selection.source === 'saved') throw new Error('Choose a saved prompt before saving this version.');
-  const question = selection.question.trim();
+  return { id: crypto.randomUUID(), task, createdAt: now.toISOString(), ...savedPromptDetails(task, selection) };
+}
+
+function withPrompt(prompts: WritingPrompt[], updated: WritingPrompt): WritingPrompt[] {
+  return prompts.some(prompt => prompt.id === updated.id)
+    ? prompts.map(prompt => prompt.id === updated.id ? updated : prompt)
+    : [...prompts, updated];
+}
+
+function savedPromptDetails(task: Task, details: PromptDetails & { question: string }) {
+  const question = details.question.trim();
   if (!/[\p{L}\p{N}]/u.test(question)) throw new Error('Add the writing prompt before saving this version.');
   if (question.length > 12_000) throw new Error('Keep the writing prompt under 12,000 characters.');
-  // Identical captions can describe different Task 1 charts. Only explicit
-  // selection of a saved ID joins versions; New prompt always creates a record.
-  return { id: crypto.randomUUID(), question, task, createdAt: now.toISOString() };
+  const taskType = practiceTaskType(task, details.taskType);
+  return { question, taskType, category: normalizeCategory(taskType, details.category), imageId: details.imageId };
+}
+
+export function editPrompt(progress: Progress, original: WritingPrompt, details: PromptDetails & { question: string }): Progress {
+  const current = progress.prompts.find(prompt => prompt.id === original.id);
+  if (!current || current.question !== original.question || current.imageId !== original.imageId || current.taskType !== original.taskType || current.category !== original.category) {
+    throw new Error('This prompt changed in another tab. Reopen it before editing again.');
+  }
+  const updated = { ...current, ...savedPromptDetails(current.task, details) };
+  return { ...progress, prompts: progress.prompts.map(prompt => prompt.id === current.id ? updated : prompt) };
+}
+
+export function editEssayText(progress: Progress, original: Essay, value: string): Progress {
+  const current = progress.essays.find(essay => essay.id === original.id);
+  if (!current || current.text !== original.text) throw new Error('This writing changed in another tab. Reopen it before editing again.');
+  const text = value.trim();
+  const words = wordCount(text);
+  if (!words || text.length > 100_000) throw new Error('Enter your writing using up to 100,000 characters.');
+  return { ...progress, essays: progress.essays.map(essay => essay.id === current.id ? { ...essay, text, words } : essay) };
 }
 export function attachPrompt(progress: Progress, essayId: string, selection: PromptSelection, now = new Date()): Progress {
   const essay = progress.essays.find(essay => essay.id === essayId);
   if (!essay || essay.promptId) throw new Error('This entry is no longer available to link. Reopen your journal.');
   const prompt = resolvePrompt(progress, essay.task, selection, now);
-  return { ...progress, prompts: progress.prompts.some(item => item.id === prompt.id) ? progress.prompts : [...progress.prompts, prompt], essays: progress.essays.map(item => item.id === essay.id ? { ...item, promptId: prompt.id, versionNumber: nextVersion(progress, prompt.id) } : item) };
+  return { ...progress, prompts: withPrompt(progress.prompts, prompt), essays: progress.essays.map(item => item.id === essay.id ? { ...item, promptId: prompt.id, versionNumber: nextVersion(progress, prompt.id) } : item) };
 }
 
 const SAMPLE_TEXT = `Some people believe that small daily habits are more important than ambitious goals. I agree with this view because a consistent routine makes progress achievable and helps people develop confidence over time.
@@ -116,7 +157,7 @@ export function submitEssay(progress: Progress, text: string, task: Task, now = 
   const title = trimVersionName(name) || text.trim().split(/[\n.!?]/)[0].slice(0, 90) || `Writing Task ${task}`;
   const essay: Essay = { id: crypto.randomUUID(), title, text: text.trim(), task, words, date: now.toISOString(), rewarded, promptId: prompt.id, versionNumber: nextVersion(current, prompt.id) };
   return { rewarded, world, piece: Math.min(piece, 21), complete: rewarded && current.pieces < 63 && (current.pieces + 1) % 21 === 0, progress: {
-    ...current, prompts: current.prompts.some(item => item.id === prompt.id) ? current.prompts : [...current.prompts, prompt], essays: [essay, ...current.essays], pieces: Math.min(63, current.pieces + (rewarded ? 1 : 0)), streak,
+    ...current, prompts: withPrompt(current.prompts, prompt), essays: [essay, ...current.essays], pieces: Math.min(63, current.pieces + (rewarded ? 1 : 0)), streak,
     freezes: newDay && streak % 7 === 0 ? Math.min(2, current.freezes + 1) : current.freezes,
     lastRewardDay: newDay ? today : current.lastRewardDay, evaluatedDay: today, rainyUntil: newDay ? null : current.rainyUntil,
   } };

@@ -14,7 +14,16 @@
 .selected-prompt { border: 1px solid var(--color-border); border-radius: 12px; padding: 14px; background: var(--color-bg); }
 .selected-prompt p { margin: 10px 0; line-height: 1.7; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-task { display: flex; align-items: center; gap: 8px; color: var(--color-primary); font-size: 12px; }
-.selected-prompt > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--color-muted); }
+.selected-prompt-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--color-muted); }
+.selected-prompt > small { color: var(--color-muted); }
+.practice-prompt .scoring-selects, .edit-prompt-form .scoring-selects { margin-bottom: 14px; }
+.prompt-question-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+.journal-prompt-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.journal-prompt-actions .write-prompt-version { margin-bottom: 0; }
+.essay-edit-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.essay-edit-actions .text-button { min-height: 44px; }
+.journal-edit-form .journal-edit-label { display: block; margin: 12px 0 8px; font-weight: 600; }
+.journal-edit-form textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 16px; line-height: 1.7; resize: vertical; }
 .selected-prompt .text-button { min-height: 44px; }
 .saved-prompt-picker > label { display: block; font-size: 13px; margin-bottom: 8px; color: var(--color-muted); }
 .prompt-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--color-border-strong); border-radius: 8px; color: var(--color-muted); }
@@ -74,3 +83,18 @@
 .essay-prompt-context p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; font-size: 15px; }
 .link-prompt-form .dialog-actions { margin-top: 24px; }
 @media (max-width: 760px) { .journal-prompt-group > summary { padding: 18px 16px; gap: 10px; } .journal-prompt-body { padding: 0 16px 18px; } .journal-prompt-group > summary strong { font-size: 17px; } .journal-entry-actions { padding-bottom: 16px; } }
+@media (max-width: 760px) {
+  .essay-dialog .journal-edit-form .dialog-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-inline: -24px;
+    padding: 12px 24px;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-surface);
+  }
+  .essay-dialog .journal-edit-form { scroll-margin-bottom: 72px; }
+}

@@ -83,11 +83,23 @@ test('handles letters, uploads essays, accepts chart images and preserves state 
   await page.getByLabel('Upload essay to grade', { exact: true }).setInputFiles({ name: 'essay.txt', mimeType: 'text/plain', buffer: Buffer.from(essay) });
   await expect(page.getByLabel('Original essay', { exact: true })).toHaveValue(essay);
   await page.getByRole('combobox', { name: /Task type/ }).click(); await page.getByRole('option', { name: 'Academic · Task 1', exact: false }).click();
-  await page.getByLabel('Upload Academic Task 1 prompt image', { exact: true }).setInputFiles({ name: 'chart.gif', mimeType: 'image/gif', buffer: Buffer.from('invalid') });
+  await page.getByLabel('Upload prompt image', { exact: true }).setInputFiles({ name: 'chart.gif', mimeType: 'image/gif', buffer: Buffer.from('invalid') });
   await expect(page.getByRole('alert')).toContainText('PNG, JPEG, or WebP'); await expect(page.getByLabel('Original essay', { exact: true })).toHaveValue(essay);
-  await page.getByLabel('Upload Academic Task 1 prompt image', { exact: true }).setInputFiles({ name: 'chart.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64') });
-  await expect(page.getByAltText('Chart, table, map, or process in the prompt')).toBeVisible();
-  await page.getByRole('button', { name: 'Remove prompt image' }).click(); await expect(page.getByAltText('Chart, table, map, or process in the prompt')).toHaveCount(0);
+  await page.getByLabel('Upload prompt image', { exact: true }).setInputFiles({ name: 'chart.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64') });
+  await expect(page.getByAltText('Attached prompt image')).toBeVisible();
+  const dropped = await page.getByRole('group', { name: 'Prompt image' }).evaluate(element => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 40; canvas.height = 20;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#70588f'; ctx.fillRect(0, 0, 40, 20);
+    const source = canvas.toDataURL('image/png');
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([Uint8Array.from(atob(source.split(',')[1]), c => c.charCodeAt(0))], 'dropped.png', { type: 'image/png' }));
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    return source;
+  });
+  await expect(page.getByAltText('Attached prompt image')).toHaveAttribute('src', dropped);
+  await page.getByRole('button', { name: 'Remove prompt image' }).click(); await expect(page.getByAltText('Attached prompt image')).toHaveCount(0);
 });
 test('is reachable from a journal entry without changing rewards', async ({ page }) => {
   await page.goto('/#journal'); const before = await page.evaluate(() => localStorage.getItem('writing-award:v1'));
