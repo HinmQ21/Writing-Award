@@ -4,11 +4,11 @@ import { ArrowDownToLine, ArrowRight, BookOpen, Check, CheckCheck, ChevronDown, 
 import type { LucideIcon } from 'lucide-react';
 import './scoring/choices.css';
 import './prompts.css';
-import { BookOpenCheck } from 'lucide-react';
+import { BookOpenCheck, Pencil } from 'lucide-react';
 import { baseMood, capyBus, entrySteps, nextLogoPoke, reconcileSteps, REJECTED_STEPS, useCapyMood } from './capyMood';
 import type { CapyMood, CapyStep } from './capyMood';
 import { CapyMark, replayCapyLogo } from './CapyLogo';
-import { activeWorld, attachPrompt, createProgress, dayKey, displayDate, DRAFT_KEY, essaySource, minimumWords, nextVersion, parseProgress, PIECES, PROMPT_DRAFTS_KEY, promptTitle, reconcileProgress, STORAGE_KEY, submitEssay, TIMEZONE, wordCount, worldPieces, WORLDS } from './model';
+import { activeWorld, attachPrompt, createProgress, dayKey, displayDate, DRAFT_KEY, essaySource, MAX_VERSION_NAME_LENGTH, minimumWords, nextVersion, parseProgress, PIECES, PROMPT_DRAFTS_KEY, promptTitle, reconcileProgress, renameEssay, STORAGE_KEY, submitEssay, TIMEZONE, wordCount, worldPieces, WORLDS } from './model';
 import type { Essay, Page, Progress, PromptSelection, ScoringEssay, Task, WritingPrompt } from './model';
 import PromptChooser from './PromptChooser';
 import { blankPractice, clearPracticeDrafts, draftScope, finishPracticeDraft, practiceDraftEpoch, readPracticeDraft, readScopedDraft, savePracticeDraft } from './practiceDrafts';
@@ -72,7 +72,8 @@ function App() {
   const [blocked, setBlocked] = useState(initial.blocked);
   const [page, setPage] = useState<Page>(currentPage);
   const [help, setHelp] = useState(false);
-  const [viewEssay, setViewEssay] = useState<Essay | null>(null);
+  const [viewEssayId, setViewEssayId] = useState<string | null>(null);
+  const viewEssay = progress.essays.find(essay => essay.id === viewEssayId);
   const [scoringEssay, setScoringEssay] = useState<ScoringEssay | null>(null);
   const [linkEssay, setLinkEssay] = useState<Essay | null>(null);
   const [scoreAfterReward, setScoreAfterReward] = useState(false);
@@ -125,12 +126,12 @@ function App() {
   // The logo and the world Capy react on their own: a click on the logo shows on its face only, a tap in the world is
   // answered by the world Capy only. Each counts its own pokes; the fourth within three seconds makes that Capy grumpy.
   function pokeLogo() { const reaction = nextLogoPoke(); capyBus.react(reaction); if (reaction === 'Grumpy') notify(GRUMPY_NOTE); }
-  function onSubmit(text: string, task: Task, scoreNow: boolean, selection: PromptSelection): Essay {
+  function onSubmit(draft: PracticeDraft, scoreNow: boolean): Essay {
     // Re-read at commit so two already-open tabs share the same daily reward.
     let latest = progress;
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored && !blocked) latest = reconcileProgress(parseProgress(stored));
-    const result = submitEssay(latest, text, task, new Date(), selection);
+    const result = submitEssay(latest, draft.text, draft.task, new Date(), draft, draft.name);
     const newDay = result.progress.lastRewardDay !== latest.lastRewardDay;
     persist(result.progress);
     // Capy celebrates when the reward dialog closes and the new piece drops in.
@@ -139,13 +140,19 @@ function App() {
     if (progress.sound) playReward();
     return result.progress.essays[0];
   }
+  function renameVersion(id: string, name: string) {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    const latest = stored && !blocked ? reconcileProgress(parseProgress(stored)) : progress;
+    persist(renameEssay(latest, id, name));
+    notify('Version name saved.');
+  }
   function scoreEssay(essay: Essay) { setScoringEssay(essaySource(essay, progress)); location.hash = 'scoring'; }
   function writeVersion(promptId: string) {
     try {
       const prompt = progress.prompts.find(prompt => prompt.id === promptId);
       if (!prompt) throw new Error('This prompt is no longer available. Reopen your journal.');
       savePracticeDraft(readScopedDraft(blankPractice(prompt.task, prompt.id, prompt.question)));
-      setViewEssay(null); location.hash = 'home';
+      setViewEssayId(null); location.hash = 'home';
     } catch (error) { setIssue((error as Error).message); }
   }
   function linkPrompt(selection: PromptSelection) {
@@ -153,7 +160,7 @@ function App() {
     const stored = localStorage.getItem(STORAGE_KEY);
     const latest = stored && !blocked ? parseProgress(stored) : progress;
     const updated = attachPrompt(latest, linkEssay.id, selection);
-    persist(updated); setLinkEssay(null); setViewEssay(null); notify('Prompt linked. Your original writing and rewards are unchanged.');
+    persist(updated); setLinkEssay(null); setViewEssayId(null); notify('Prompt linked. Your original writing and rewards are unchanged.');
   }
   function finishReward() { if (scoreAfterReward) { setScoreAfterReward(false); location.hash = 'scoring'; } else if (reward?.complete) { setSelectedWorld(reward.world); location.hash = 'collection'; } setReward(null); setAnimate(true); playCapy(entryReaction.current); entryReaction.current = []; }
   function advanceDemo() {
@@ -224,7 +231,7 @@ function App() {
           <div className="daily-note"><span><Leaf aria-hidden="true" size={18} /><span>No need to be perfect. <strong>Just be here and write a little more.</strong></span></span>{progress.demo && <button className="text-button" onClick={advanceDemo} disabled={progress.pieces >= 63}><LockKeyhole aria-hidden="true" size={14} /> {progress.pieces >= 63 ? 'All sample worlds unlocked' : 'View next world'}<ArrowRight aria-hidden="true" size={14} /></button>}</div>
         </>}
         {page === 'collection' && <Collection progress={progress} selected={selectedWorld} onSelect={setSelectedWorld} onAdvance={advanceDemo} />}
-        {page === 'journal' && <Journal progress={progress} onView={setViewEssay} onScore={scoreEssay} onWrite={writeVersion} onLink={setLinkEssay} />}
+        {page === 'journal' && <Journal progress={progress} onView={essay => setViewEssayId(essay.id)} onScore={scoreEssay} onWrite={writeVersion} onLink={setLinkEssay} />}
         {page === 'scoring' && <Suspense fallback={<p role="status">Opening grading corner…</p>}><ScoringPage key={scoringEssay?.id || 'draft'} prefill={scoringEssay} essays={progress.essays} prompts={progress.prompts} /></Suspense>}
         {page === 'settings' && <section className="settings-content" aria-label="App settings"><AppearanceSettings /><div className="settings-group"><h2>Your writing rhythm</h2><div className="setting-row"><span><strong>Reward sounds</strong><small>A gentle sound when you finish writing.</small></span><button className={`switch ${progress.sound ? 'on' : ''}`} role="switch" aria-checked={progress.sound} aria-label="Reward sounds" onClick={() => { try { persist({ ...progress, sound: !progress.sound }); if (!progress.sound) playReward(); } catch (error) { setIssue((error as Error).message); } }}><span /></button></div><div className="setting-row"><span><strong>Your timezone</strong><small>A new day begins at 00:00 Vietnam time.</small></span><span className="timezone">UTC+7 · Vietnam</span></div><div className="setting-row"><span><strong>Gentle motion</strong><small>Follows your device's reduced motion settings.</small></span><Leaf aria-hidden="true" size={22} className="muted-icon" /></div></div><div className="settings-group"><h2>Your data</h2><p className="settings-intro">Entries and progress are saved in this browser. Please download a backup before clearing browser data or switching devices.</p><div className="setting-row"><span><strong>Download data backup</strong><small>All prompts, versions, drafts and progress in JSON format.</small></span><button className="button secondary" onClick={exportData}><Download aria-hidden="true" size={16} /> Download backup</button></div><div className="setting-row"><span><strong>{progress.demo ? 'Start your own journey' : 'Start over from scratch'}</strong><small>{progress.demo ? 'Clear samples, entries, and drafts to start from the very first piece.' : 'Clear all entries, drafts, and progress on this device.'}</small></span><button className="button secondary" onClick={() => setResetConfirm(true)}><RotateCcw aria-hidden="true" size={16} /> Start fresh</button></div></div><div className="demo-explanation"><Sprout aria-hidden="true" size={24} /><div><h3>A demo, a peaceful corner.</h3><p>Writing Award saves progress locally; no account or device sync yet. You can get AI feedback in the IELTS feedback section. {progress.demo ? 'You are exploring with 12 sample entries.' : 'You are writing with your own data.'} Earn one piece per valid day; extra entries are still saved to your journal.</p><button className="text-button" onClick={() => setHelp(true)}>Learn how it works <ArrowRight aria-hidden="true" size={15} /></button></div></div></section>}
         <footer className="page-footer"><span>Writing Award <span>·</span> One essay. One little piece of happiness.</span><span><ShieldCheck aria-hidden="true" size={13} />{page === 'scoring' ? 'Grading via Gemini · Estimated Band' : 'Saved only on your browser'}</span></footer>
@@ -234,7 +241,21 @@ function App() {
     <div className="toast" role="status" aria-live="polite">{toast && <span><CheckCheck aria-hidden="true" size={18} />{toast}</span>}</div>
     {help && <Dialog title="Every entry, every piece of happiness." onClose={() => setHelp(false)}><p className="dialog-intro">Just a little time each day. Capy will help you build a world.</p><ol className="help-steps"><li><NotebookPen aria-hidden="true" /><div><h3>Write an IELTS essay</h3><p>Task 1 from 150 words, Task 2 from 250 words. Paste your text or upload a Word .docx, .txt, or .md file.</p></div></li><li><Sparkles aria-hidden="true" /><div><h3>Get one piece every day</h3><p>The first valid entry of the day earns a piece and grows your streak. Extra entries are saved without adding a piece.</p></div></li><li><House aria-hidden="true" /><div><h3>Build a whole world</h3><p>Complete the Capy Cottage in 21 writing days, then work towards the Magic Tree and Lego Capybara. Built structures are always kept.</p></div></li><li><Snowflake aria-hidden="true" /><div><h3>A day off is totally fine</h3><p>Earn 1 freeze every 7 consecutive days (max 2). Miss a day to auto-use 1 freeze to keep your streak, no piece earned. Miss more than a day or run out of freezes: your streak resets to 0, you lose 1 decorative star, and a little rain appears temporarily. Pieces and entries remain safe.</p></div></li></ol><p className="help-footnote">Days are calculated by {TIMEZONE} (UTC+7). Progress is saved locally. The IELTS feedback section provides AI band estimates; rewards are based on your daily writing practice.</p><button className="button primary full-width" onClick={() => setHelp(false)}>Got it <Heart aria-hidden="true" size={17} /></button></Dialog>}
     {reward && <Dialog title={reward.rewarded ? reward.complete ? 'A world has taken shape!' : 'You did wonderfully today!' : 'One more entry, one more step forward.'} onClose={finishReward} className="reward-dialog">{reward.rewarded && <div className="confetti" aria-hidden="true">{Array.from({ length: 18 }, (_, i) => <i key={i} style={{ '--i': i } as React.CSSProperties} />)}</div>}<div className="reward-art"><span className="reward-star s1"><Sparkles aria-hidden="true" size={24} /></span>{reward.complete ? <Crown aria-hidden="true" size={70} strokeWidth={1.3} /> : reward.rewarded ? <Suspense fallback={<House aria-hidden="true" size={70} strokeWidth={1.3} />}><Scene world={reward.world} pieces={reward.piece} miniature rewardPiece /></Suspense> : <BookOpen aria-hidden="true" size={70} strokeWidth={1.3} />}<span className="reward-star s2"><Star aria-hidden="true" size={20} /></span></div><p>{reward.rewarded ? reward.complete ? '21 days of small efforts. A truly proud creation.' : 'An entry has been saved. Something sweet just grew.' : progress.pieces === 63 ? 'All three worlds are complete. New entries are still saved, and your writing streak continues!' : 'Entry saved to your journal. You\'ve already got today\'s piece; let\'s build more tomorrow.'}</p>{reward.rewarded && <div className="reward-piece"><Sparkles aria-hidden="true" size={18} /><strong>{reward.complete ? `${WORLDS[reward.world].short} · 21/21 pieces` : reward.world === 0 ? PIECES[reward.piece - 1] : `Piece ${reward.piece} · ${WORLDS[reward.world].short}`}</strong></div>}{reward.complete && reward.world < 2 && <p className="unlock-note"><LockKeyhole aria-hidden="true" size={16} />{WORLDS[reward.world + 1].short} unlocked! A valid submission tomorrow will build the first piece.</p>}<button className="button primary full-width" onClick={finishReward}>{scoreAfterReward ? 'Continue grading' : 'Back to the build'} <ArrowRight aria-hidden="true" size={17} /></button></Dialog>}
-    {viewEssay && <Dialog title={viewEssay.title} onClose={() => setViewEssay(null)} className="essay-dialog"><div className="essay-meta"><span>Task {viewEssay.task}</span><span>{viewEssay.words} words</span><span>{displayDate(viewEssay.date)}</span>{viewEssay.sample && <span>Sample data</span>}</div>{viewEssay.promptId ? <div className="essay-prompt-context"><strong>Prompt · Version {viewEssay.versionNumber}</strong><p>{progress.prompts.find(prompt => prompt.id === viewEssay.promptId)?.question}</p><button type="button" className="text-button" onClick={() => writeVersion(viewEssay.promptId!)}>Write another version <ArrowRight size={15} aria-hidden="true" /></button></div> : <p className="legacy-prompt-note">No prompt was saved with this older entry. <button type="button" className="text-button" onClick={() => { setLinkEssay(viewEssay); setViewEssay(null); }}>Add a prompt</button></p>}<article className="essay-text" lang="en">{viewEssay.text}</article><button className="button primary" onClick={() => { scoreEssay(viewEssay); setViewEssay(null); }}><BookOpenCheck aria-hidden="true" size={17} /> Grade this piece</button> <button className="button secondary" onClick={() => download(viewEssay.text, `writing-${viewEssay.id}.txt`, 'text/plain')}><ArrowDownToLine aria-hidden="true" size={16} /> Download essay</button></Dialog>}
+    {viewEssay && <Dialog title={viewEssay.title} onClose={() => setViewEssayId(null)} className="essay-dialog">
+      <RenameVersion key={viewEssay.id} title={viewEssay.title} onSave={name => renameVersion(viewEssay.id, name)} />
+      <div className="essay-meta">
+        <span>Task {viewEssay.task}</span><span>{viewEssay.words} words</span><span>{displayDate(viewEssay.date)}</span>
+        {viewEssay.sample && <span>Sample data</span>}
+      </div>
+      {viewEssay.promptId ? <div className="essay-prompt-context">
+        <strong>Prompt · Version {viewEssay.versionNumber}</strong>
+        <p>{progress.prompts.find(prompt => prompt.id === viewEssay.promptId)?.question}</p>
+        <button type="button" className="text-button" onClick={() => writeVersion(viewEssay.promptId!)}>Write another version <ArrowRight size={15} aria-hidden="true" /></button>
+      </div> : <p className="legacy-prompt-note">No prompt was saved with this older entry. <button type="button" className="text-button" onClick={() => { setLinkEssay(viewEssay); setViewEssayId(null); }}>Add a prompt</button></p>}
+      <article className="essay-text" lang="en">{viewEssay.text}</article>
+      <button className="button primary" onClick={() => { scoreEssay(viewEssay); setViewEssayId(null); }}><BookOpenCheck aria-hidden="true" size={17} /> Grade this piece</button>{' '}
+      <button className="button secondary" onClick={() => download(viewEssay.text, `writing-${viewEssay.id}.txt`, 'text/plain')}><ArrowDownToLine aria-hidden="true" size={16} /> Download essay</button>
+    </Dialog>}
     {linkEssay && <Dialog title="Add a prompt to this entry" onClose={() => setLinkEssay(null)}><LinkPromptForm essay={linkEssay} progress={progress} onSave={linkPrompt} onCancel={() => setLinkEssay(null)} /></Dialog>}
     {resetConfirm && <Dialog title="Start a new journey?" onClose={() => setResetConfirm(false)}><p className="dialog-intro">Current writing, drafts, and progress on this device will be cleared. You can download a backup first to keep your hard work.</p><div className="dialog-actions"><button className="button secondary" onClick={exportData}><Download aria-hidden="true" size={16} /> Download backup</button><button className="button secondary" onClick={() => setResetConfirm(false)}>Keep this journey</button><button className="button danger" onClick={startFresh}>Clear and start fresh</button></div></Dialog>}
   </div>;
@@ -243,7 +264,7 @@ function App() {
 function Stat({ icon: Icon, tone, label, value, unit, description }: { icon: LucideIcon; tone: string; label: string; value: number; unit: string; description: string }) {
   return <div className={`stat stat-${tone}`}><div className="stat-top"><span className="stat-icon"><Icon aria-hidden="true" size={21} /></span><span>{label}</span></div><div className="stat-value">{value}<span>{unit}</span></div><p>{description}</p></div>;
 }
-function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftError, onTyping, onRejected }: { progress: Progress; complete: boolean; doneToday: boolean; onSubmit: (text: string, task: Task, scoreNow: boolean, selection: PromptSelection) => Essay; onHelp: () => void; onDraftError: (message: string) => void; onTyping: () => void; onRejected: () => void }) {
+function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftError, onTyping, onRejected }: { progress: Progress; complete: boolean; doneToday: boolean; onSubmit: (draft: PracticeDraft, scoreNow: boolean) => Essay; onHelp: () => void; onDraftError: (message: string) => void; onTyping: () => void; onRejected: () => void }) {
   const [draft, setDraft] = useState(readPracticeDraft);
   const text = draft.text, task = draft.task;
   function setText(text: string) { setDraft(old => ({ ...old, text })); }
@@ -299,8 +320,8 @@ function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftE
     if (!draft.promptId && (draft.source === 'saved' || !/[\p{L}\p{N}]/u.test(draft.question))) { setPromptError(true); setError('Choose or enter a writing prompt before saving this version.'); onRejected(); requestAnimationFrame(() => document.getElementById(draft.source === 'saved' ? 'practice-prompt-search' : 'practice-question')?.focus()); return; }
     busyRef.current = true; setSaving(true); setError('');
     try {
-      await new Promise<void>(r => setTimeout(r, 180)); const saved = onSubmit(text, task, scoreNow, draft);
-      const clean = { ...draft, text: '', promptId: saved.promptId ?? null, source: 'saved' as const };
+      await new Promise<void>(r => setTimeout(r, 180)); const saved = onSubmit(draft, scoreNow);
+      const clean = blankPractice(task, saved.promptId ?? null, draft.question);
       setDraft(clean); draftRef.current = clean; setFileName(''); setSavedDraft(false);
       try { finishPracticeDraft(draft, clean); } catch { onDraftError('Your version is saved, but the local draft could not be cleared. Check your journal before saving again.'); }
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn\'t save writing. Your draft is still here—let\'s try again.'); } finally { busyRef.current = false; setSaving(false); }
@@ -309,6 +330,12 @@ function WritingForm({ progress, complete, doneToday, onSubmit, onHelp, onDraftE
     <fieldset className="task-selector" disabled={saving || reading || !!draft.promptId}><legend>Choose writing type</legend>{([1, 2] as Task[]).map(t => <label key={t} className={task === t ? 'checked' : ''}><input type="radio" name="task" value={t} checked={task === t} onChange={() => { if (draft.source === 'saved') switchDraft({ ...blankPractice(t), source: 'saved' }); else { setDraft(old => ({ ...old, task: t })); setError(''); } }} /><span>Task {t}<small>{minimumWords(t)}+ words</small></span>{task === t && <Check aria-hidden="true" size={14} />}</label>)}</fieldset>
     <PromptChooser prompts={progress.prompts} essays={progress.essays} task={task} value={draft} onChange={choosePrompt} disabled={saving || reading} invalid={promptError} />
     {draft.promptId && <p className="practice-version-label">Writing Version {nextVersion(progress, draft.promptId)} <span>· Earlier versions stay in your journal</span></p>}
+    <div className="version-name-field practice-version-name">
+      <label htmlFor="practice-version-name">Version name <span>(optional)</span></label>
+      <input id="practice-version-name" type="text" value={draft.name} maxLength={MAX_VERSION_NAME_LENGTH}
+        placeholder="e.g. Revised argument" disabled={saving || reading}
+        onChange={event => setDraft({ ...draft, name: event.target.value })} />
+    </div>
     <div className="input-tabs" role="tablist" aria-label="Import writing"><button type="button" role="tab" id="paste-tab" aria-selected={mode === 'paste'} aria-controls="writing-input" onClick={() => setMode('paste')} onKeyDown={e => { if (e.key === 'ArrowRight') { setMode('upload'); document.getElementById('upload-tab')?.focus(); } }} tabIndex={mode === 'paste' ? 0 : -1}><FileText aria-hidden="true" size={15} /> Paste writing</button><button type="button" role="tab" id="upload-tab" aria-selected={mode === 'upload'} aria-controls="writing-upload" onClick={() => setMode('upload')} onKeyDown={e => { if (e.key === 'ArrowLeft') { setMode('paste'); document.getElementById('paste-tab')?.focus(); } }} tabIndex={mode === 'upload' ? 0 : -1}><Upload aria-hidden="true" size={15} /> Upload file</button></div>
     {mode === 'paste' && (reading ? <p className="import-notice" role="status">Reading file content… Hang on just a moment.</p> : fileName && <p className="import-notice" role="status"><FileText aria-hidden="true" size={15} /><span>Read <strong>{fileName}</strong>. You can edit the content before saving.</span></p>)}
     {mode === 'paste' ? <div id="writing-input" role="tabpanel" aria-labelledby="paste-tab" className={`editor ${error ? 'has-error' : ''}`}><label className="sr-only" htmlFor="essay">IELTS Writing Task {task}</label><textarea id="essay" ref={textRef} value={text} maxLength={100_000} readOnly={reading} onChange={e => { setText(e.target.value); setError(''); setSavedDraft(false); onTyping(); }} placeholder={`Paste your Writing Task ${task} here…\n\nEvery little word is a big step forward.`} aria-describedby={`word-count ${error ? 'form-error' : 'writing-note'}`} aria-invalid={!!error} spellCheck={false} lang="en" /><div className="editor-footer"><span className="draft-status">{savedDraft ? <><Check aria-hidden="true" size={12} /> Draft saved</> : fileName ? <><FileText aria-hidden="true" size={12} /> File read</> : 'Your cozy corner'}</span><span id="word-count" className={`word-count ${ready ? 'ready' : ''}`}>{ready && <Check aria-hidden="true" size={12} />}<strong>{words}</strong> / {minimum} words</span></div></div> : <div id="writing-upload" role="tabpanel" aria-labelledby="upload-tab" className="upload-panel" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void uploadFile(e.dataTransfer.files[0]); }}><Upload aria-hidden="true" size={30} strokeWidth={1.4} /><strong>{reading ? 'Reading writing…' : 'Bring your writing here'}</strong><p>Drag and drop files or choose from device</p><button type="button" className="button secondary" disabled={reading} onClick={() => fileRef.current?.click()}>Choose writing file</button><small>Word (.docx), TXT, Markdown · up to 5 MB</small></div>}
@@ -326,6 +353,46 @@ function Collection({ progress, selected, onSelect, onAdvance }: { progress: Pro
     return <button key={w.name} className={`collection-world ${w.color} ${locked ? 'locked' : ''} ${selected === i ? 'active' : ''}`} onClick={() => onSelect(i)} disabled={locked} aria-pressed={selected === i} aria-describedby={`world-desc-${i}`}><div className="collection-world-top"><span>World {i + 1}</span>{locked ? <LockKeyhole aria-hidden="true" size={18} /> : complete ? <CheckCheck aria-hidden="true" size={19} /> : <Sprout aria-hidden="true" size={18} />}</div><div className="collection-preview"><Suspense fallback={<LoadingScene />}><Scene world={i} pieces={locked ? 21 : Math.max(count, 1)} miniature /></Suspense>{locked && <span className="locked-overlay"><LockKeyhole aria-hidden="true" size={24} /></span>}</div><h2>{w.short}</h2><p>{w.subtitle}</p><span className="collection-world-state" id={`world-desc-${i}`}>{locked ? `Complete ${WORLDS[i - 1].short} to unlock` : complete ? 'Completed · 21/21 pieces' : `${count}/21 pieces · Under construction`}</span></button>;
   })}</div><div className="collection-detail"><div className="section-title-row"><h2>Your {WORLDS[selected].short}</h2><a href="#home" className="text-button">Back to writing practice <ArrowRight aria-hidden="true" size={16} /></a></div><p className="muted">The pieces you've earned will always stay here.</p><div className="piece-list">{Array.from({ length: 21 }, (_, i) => <div key={i} className={i < worldPieces(progress.pieces, selected) ? 'piece earned' : 'piece'}><span>{i < worldPieces(progress.pieces, selected) ? <Check aria-hidden="true" size={16} /> : <LockKeyhole aria-hidden="true" size={14} />}</span><span>{selected === 0 ? PIECES[i] : `Piece ${i + 1}`}</span><small>{i < worldPieces(progress.pieces, selected) ? 'Placed' : `Day ${i + 1}`}</small></div>)}</div></div>{progress.demo && <div className="notice demo-notice"><Sparkles aria-hidden="true" size={20} /><p>You're viewing sample progress. Explore the next world to try switching chapters.</p><button className="button secondary" onClick={onAdvance} disabled={progress.pieces >= 63}>{progress.pieces >= 63 ? 'All worlds unlocked' : 'View next world'}<ArrowRight aria-hidden="true" size={15} /></button></div>}</section>;
 }
+function RenameVersion({ title, onSave }: { title: string; onSave: (name: string) => void }) {
+  const [name, setName] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  function close() {
+    setName(null);
+    setError('');
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  }
+
+  if (name === null) return <button ref={triggerRef} type="button" className="text-button rename-version" onClick={() => setName(title)}>
+    <Pencil size={15} aria-hidden="true" /> Rename version
+  </button>;
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      onSave(name ?? '');
+      close();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return <form className="rename-version-form" onSubmit={submit}>
+    <div className="version-name-field">
+      <label htmlFor="rename-version-name">Version name</label>
+      <input id="rename-version-name" type="text" autoFocus value={name} maxLength={MAX_VERSION_NAME_LENGTH}
+        onChange={event => { setName(event.target.value); setError(''); }}
+        aria-describedby={error ? 'rename-version-error' : undefined} />
+    </div>
+    {error && <p id="rename-version-error" className="form-error" role="alert">{error}</p>}
+    <div className="dialog-actions">
+      <button type="button" className="button secondary" onClick={close}>Cancel</button>
+      <button type="submit" className="button primary" disabled={!name.trim() || name.trim() === title}>Save name</button>
+    </div>
+  </form>;
+}
+
 function LinkPromptForm({ essay, progress, onSave, onCancel }: { essay: Essay; progress: Progress; onSave: (selection: PromptSelection) => void; onCancel: () => void }) {
   const [selection, setSelection] = useState<PromptSelection>({ promptId: null, question: '', source: 'new' });
   const [error, setError] = useState('');

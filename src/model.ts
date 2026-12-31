@@ -2,6 +2,7 @@ export const TIMEZONE = 'Asia/Ho_Chi_Minh';
 export const STORAGE_KEY = 'writing-award:v1';
 export const DRAFT_KEY = 'writing-award:draft:v1';
 export const PROMPT_DRAFTS_KEY = 'writing-award:prompt-drafts:v1';
+export const MAX_VERSION_NAME_LENGTH = 120;
 export type Task = 1 | 2;
 export type Page = 'home' | 'collection' | 'journal' | 'scoring' | 'settings';
 export type Essay = { id: string; title: string; text: string; task: Task; words: number; date: string; rewarded: boolean; sample?: boolean; promptId?: string; versionNumber?: number };
@@ -84,7 +85,23 @@ export function reconcileProgress(progress: Progress, today = dayKey()): Progres
   if (gap === 2 && progress.freezes > 0) return { ...progress, freezes: progress.freezes - 1, evaluatedDay: today };
   return { ...progress, streak: 0, stars: Math.max(0, progress.stars - (progress.streak > 0 ? 1 : 0)), evaluatedDay: today, rainyUntil: progress.streak > 0 ? addDays(today, 1) : progress.rainyUntil };
 }
-export function submitEssay(progress: Progress, text: string, task: Task, now = new Date(), selection: PromptSelection = { promptId: null, question: '' }): { progress: Progress; rewarded: boolean; world: number; piece: number; complete: boolean } {
+function trimVersionName(name: string): string {
+  const title = name.trim();
+  if (title.length > MAX_VERSION_NAME_LENGTH) throw new Error(`Use ${MAX_VERSION_NAME_LENGTH} characters or fewer for the version name.`);
+  return title;
+}
+
+export function renameEssay(progress: Progress, id: string, name: string): Progress {
+  const title = trimVersionName(name);
+  if (!title) throw new Error('Enter a name for this version.');
+  if (!progress.essays.some(essay => essay.id === id)) throw new Error('This entry is no longer in your journal.');
+  return {
+    ...progress,
+    essays: progress.essays.map(essay => essay.id === id ? { ...essay, title } : essay),
+  };
+}
+
+export function submitEssay(progress: Progress, text: string, task: Task, now = new Date(), selection: PromptSelection = { promptId: null, question: '' }, name = ''): { progress: Progress; rewarded: boolean; world: number; piece: number; complete: boolean } {
   const words = wordCount(text);
   if (words < minimumWords(task)) throw new Error(`Task ${task} needs at least ${minimumWords(task)} words. You still need ${minimumWords(task) - words} words.`);
   if (text.length > 100_000) throw new Error('Piece is too long. Please keep it under 100,000 characters.');
@@ -96,7 +113,8 @@ export function submitEssay(progress: Progress, text: string, task: Task, now = 
   const world = activeWorld(current.pieces);
   const piece = worldPieces(current.pieces, world) + 1;
   const streak = newDay ? current.streak + 1 : current.streak;
-  const essay: Essay = { id: crypto.randomUUID(), title: text.trim().split(/[\n.!?]/)[0].slice(0, 90) || `Writing Task ${task}`, text: text.trim(), task, words, date: now.toISOString(), rewarded, promptId: prompt.id, versionNumber: nextVersion(current, prompt.id) };
+  const title = trimVersionName(name) || text.trim().split(/[\n.!?]/)[0].slice(0, 90) || `Writing Task ${task}`;
+  const essay: Essay = { id: crypto.randomUUID(), title, text: text.trim(), task, words, date: now.toISOString(), rewarded, promptId: prompt.id, versionNumber: nextVersion(current, prompt.id) };
   return { rewarded, world, piece: Math.min(piece, 21), complete: rewarded && current.pieces < 63 && (current.pieces + 1) % 21 === 0, progress: {
     ...current, prompts: current.prompts.some(item => item.id === prompt.id) ? current.prompts : [...current.prompts, prompt], essays: [essay, ...current.essays], pieces: Math.min(63, current.pieces + (rewarded ? 1 : 0)), streak,
     freezes: newDay && streak % 7 === 0 ? Math.min(2, current.freezes + 1) : current.freezes,

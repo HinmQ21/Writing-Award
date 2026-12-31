@@ -1,7 +1,7 @@
-import { DRAFT_KEY, PROMPT_DRAFTS_KEY } from './model';
+import { DRAFT_KEY, MAX_VERSION_NAME_LENGTH, PROMPT_DRAFTS_KEY } from './model';
 import type { PromptSelection, Task } from './model';
-export type PracticeDraft = PromptSelection & { text: string; task: Task };
-export const blankPractice = (task: Task = 2, promptId: string | null = null, question = ''): PracticeDraft => ({ text: '', task, promptId, question, source: promptId ? 'saved' : 'new' });
+export type PracticeDraft = PromptSelection & { text: string; task: Task; name: string };
+export const blankPractice = (task: Task = 2, promptId: string | null = null, question = ''): PracticeDraft => ({ text: '', name: '', task, promptId, question, source: promptId ? 'saved' : 'new' });
 export const draftScope = (draft: PracticeDraft) => draft.promptId ? `prompt:${draft.promptId}` : draft.source === 'saved' ? `saved:${draft.task}` : 'new';
 let resetEpoch = 0;
 export const practiceDraftEpoch = () => resetEpoch;
@@ -10,7 +10,14 @@ function parseDraft(value: unknown): PracticeDraft | null {
   if (!value || typeof value !== 'object') return null;
   const draft = value as Partial<PracticeDraft>;
   if (typeof draft.text !== 'string') return null;
-  return { text: draft.text.slice(0, 100_000), task: draft.task === 1 ? 1 : 2, question: typeof draft.question === 'string' ? draft.question.slice(0, 12_000) : '', promptId: typeof draft.promptId === 'string' ? draft.promptId : null, source: draft.source === 'saved' || draft.promptId ? 'saved' : 'new' };
+  return {
+    text: draft.text.slice(0, 100_000),
+    name: typeof draft.name === 'string' ? draft.name.slice(0, MAX_VERSION_NAME_LENGTH) : '',
+    task: draft.task === 1 ? 1 : 2,
+    question: typeof draft.question === 'string' ? draft.question.slice(0, 12_000) : '',
+    promptId: typeof draft.promptId === 'string' ? draft.promptId : null,
+    source: draft.source === 'saved' || draft.promptId ? 'saved' : 'new',
+  };
 }
 function bank(): Record<string, PracticeDraft> {
   const raw = localStorage.getItem(PROMPT_DRAFTS_KEY);

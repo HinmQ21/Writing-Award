@@ -29,6 +29,26 @@
 .saved-prompt-list > p { font-size: 14px; line-height: 1.6; color: var(--color-muted); padding: 10px 0; }
 .practice-version-label { font-size: 14px; color: var(--color-primary); margin: 12px 0 20px; font-weight: 600; }
 .practice-version-label span { display: block; color: var(--color-muted); font-weight: 400; font-size: 12px; margin-top: 5px; }
+.practice-version-name { margin-bottom: 16px; }
+.version-name-field label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+.version-name-field label span { color: var(--color-muted); font-size: 13px; font-weight: 400; }
+.version-name-field input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 16px;
+}
+.version-name-field input::placeholder { color: var(--color-muted); opacity: 1; }
+.version-name-field input:focus { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.rename-version { min-height: 44px; }
+.rename-version-form { margin: 16px 0; }
+.rename-version-form .dialog-actions { margin-top: 12px; gap: 8px; flex-direction: row; }
 .journal-prompt-groups { display: grid; gap: 24px; }
 .journal-prompt-group { border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); min-width: 0; }
 .journal-prompt-group > summary { padding: 22px 24px; display: flex; gap: 14px; align-items: center; cursor: pointer; list-style: none; }
