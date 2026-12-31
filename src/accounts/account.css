@@ -17,6 +17,43 @@
 .account-form input { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); font-size: 16px; }
 .account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
 .account-actions .text-button, .account-import > .text-button { min-height: 44px; }
+.account-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.account-profile { display: flex; align-items: center; flex: 1 1 224px; gap: 12px; min-width: 0; }
+.account-profile-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.account-email { min-width: 0; font-size: 14px; font-weight: 600; }
+.button.account-sign-out {
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 16px;
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-primary);
+  background: var(--color-surface);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.button.account-sign-out:hover:not(:disabled) { border-color: var(--color-primary); background: var(--color-primary-soft); }
+.account-sync { margin-top: 20px; }
+.account-sync-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.account-sync-controls .settings-intro { margin-top: 4px; }
 .account-import { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--color-border); }
 .account-import-preview { margin-top: 12px; padding: 12px 0; border-block: 1px solid var(--color-border); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .account-email, .account-status { overflow-wrap: anywhere; }

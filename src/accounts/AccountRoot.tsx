@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { LogOut, RefreshCw, UserRound } from 'lucide-react';
 import { applyImport, readBackupFile, readBrowserBackup } from './importBackup';
 import { supabase } from './client';
 import { CloudWorkspace } from './workspace';
@@ -8,6 +9,7 @@ import './account.css';
 
 type Renderer = (workspace: CloudWorkspace | undefined, account: ReactNode, instance: string) => ReactNode;
 type AuthMode = 'sign-in' | 'register' | 'forgot' | 'reset';
+type AccountAction = 'sign-out' | 'sync' | 'import';
 const errorText = (error: unknown) => (error as { message?: string })?.message || 'The request could not be completed. Please try again.';
 
 function AuthForm({ recovery = false }: { recovery?: boolean }) {
@@ -71,24 +73,27 @@ function AuthForm({ recovery = false }: { recovery?: boolean }) {
 function ConnectedAccount({ session, render }: { session: Session; render: Renderer }) {
   const [workspace, setWorkspace] = useState<CloudWorkspace>();
   const [generation, setGeneration] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [activeAction, setActiveAction] = useState<AccountAction>();
+  const [error, setError] = useState<{ action: AccountAction; message: string }>();
   const [notice, setNotice] = useState('');
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof readBrowserBackup>>>();
   const browse = useRef<HTMLInputElement>(null);
   const owner = session.user.id;
+  const busy = !!activeAction;
   const status = useSyncExternalStore(workspace?.subscribe ?? idleSubscribe, workspace?.getStatus ?? emptyStatus);
 
   useEffect(() => {
     let active = true;
-    CloudWorkspace.load(owner).then(value => { if (active) setWorkspace(value); }, err => { if (active) setError(errorText(err)); });
+    CloudWorkspace.load(owner).then(value => { if (active) setWorkspace(value); }, err => { if (active) setError({ action: 'sync', message: errorText(err) }); });
     return () => { active = false; };
   }, [owner]);
 
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: AccountAction, run: () => Promise<void>) {
     if (busy) return;
-    setBusy(true); setError(''); setNotice('');
-    try { await action(); } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
+    setActiveAction(action);
+    setError(undefined);
+    setNotice('');
+    try { await run(); } catch (err) { setError({ action, message: errorText(err) }); } finally { setActiveAction(undefined); }
   }
 
   async function reload(useCloudDrafts = false) {
@@ -106,39 +111,61 @@ function ConnectedAccount({ session, render }: { session: Session; render: Rende
     if (error) throw error;
   }
 
+  const signOutButton = (
+    <button type="button" className="button account-sign-out" disabled={busy} onClick={() => void perform('sign-out', signOut)}>
+      <LogOut aria-hidden="true" size={17} />
+      {activeAction === 'sign-out' ? 'Signing out…' : 'Sign out'}
+    </button>
+  );
+
   if (!workspace) return <main className="account-loading" aria-busy={!error || busy}>
     <h1>Your account workspace</h1>
-    {error ? <p role="alert" className="form-error">{error}</p> : <p role="status">Loading your saved writing…</p>}
+    {error ? <p role="alert" className="form-error">{error.message}</p> : <p role="status">Loading your saved writing…</p>}
     <div className="account-actions">
-      {error && <button type="button" className="button primary" disabled={busy} onClick={() => void perform(() => reload())}>Try again</button>}
-      <button type="button" className="button secondary" disabled={busy} onClick={() => void perform(signOut)}>Sign out</button>
+      {error && <button type="button" className="button primary" disabled={busy} onClick={() => void perform('sync', reload)}>Try again</button>}
+      {signOutButton}
     </div>
   </main>;
 
   const recovered = workspace.recoveredDrafts() ?? (workspace.readDrafts().recovered?.length ? JSON.stringify(workspace.readDrafts().recovered, null, 2) : null);
   const panel = <section className="settings-group account-panel" aria-labelledby="account-heading">
     <h2 id="account-heading">Your account</h2>
-    <p className="settings-intro account-email">{session.user.email}</p>
-    <div className="account-actions">
-      <button className="button secondary" disabled={busy} onClick={() => void perform(() => reload())}>Refresh synced writing</button>
-      <button className="text-button" disabled={busy} onClick={() => void perform(signOut)}>Sign out</button>
+    <div className="account-identity">
+      <div className="account-profile">
+        <span className="account-profile-icon"><UserRound aria-hidden="true" size={20} /></span>
+        <p className="account-email">{session.user.email}</p>
+      </div>
+      {signOutButton}
     </div>
-    {status && <p role="status" className="account-status">{status}</p>}
-    {workspace.hasPendingDrafts() && <div className="account-actions">
-      <button className="text-button" disabled={busy} onClick={() => void perform(workspace.flushDrafts)}>Retry draft sync</button>
-      <button className="text-button" disabled={busy} onClick={() => void perform(() => reload(true))}>Keep a local draft copy and use cloud drafts</button>
-    </div>}
+    {error?.action === 'sign-out' && <p role="alert" className="form-error">{error.message}</p>}
+    <section className="account-sync" aria-labelledby="account-sync-heading">
+      <div className="account-sync-controls">
+        <div>
+          <h3 id="account-sync-heading">Writing sync</h3>
+          <p className="settings-intro">Load the latest writing saved to your account.</p>
+        </div>
+        <button type="button" className="button secondary" disabled={busy} onClick={() => void perform('sync', reload)}>
+          <RefreshCw aria-hidden="true" size={16} /> Refresh synced writing
+        </button>
+      </div>
+      {status && <p role="status" className="account-status">{status}</p>}
+      {workspace.hasPendingDrafts() && <div className="account-actions">
+        <button className="text-button" disabled={busy} onClick={() => void perform('sync', workspace.flushDrafts)}>Retry draft sync</button>
+        <button className="text-button" disabled={busy} onClick={() => void perform('sync', () => reload(true))}>Keep a local draft copy and use cloud drafts</button>
+      </div>}
+      {error?.action === 'sync' && <p role="alert" className="form-error">{error.message}</p>}
+    </section>
     <div className="account-import">
       <h3>Bring in your older writing</h3>
       <p className="settings-intro">Review the work saved on this browser or choose a Writing Award backup. The original stays available as a local copy.</p>
       <div className="account-actions">
-        <button className="button secondary" disabled={busy} onClick={() => void perform(async () => setPreview(await readBrowserBackup()))}>Review browser data</button>
+        <button className="button secondary" disabled={busy} onClick={() => void perform('import', async () => setPreview(await readBrowserBackup()))}>Review browser data</button>
         <button className="text-button" disabled={busy} onClick={() => browse.current?.click()}>Choose a backup file</button>
         <input ref={browse} type="file" accept="application/json,.json" className="sr-only" tabIndex={-1} aria-label="Writing Award backup file"
           onChange={event => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
-            if (file) void perform(async () => setPreview(await readBackupFile(await file.text())));
+            if (file) void perform('import', async () => setPreview(await readBackupFile(await file.text())));
           }} />
       </div>
       {preview && <div className="account-import-preview">
@@ -147,19 +174,19 @@ function ConnectedAccount({ session, render }: { session: Session; render: Rende
         {!!preview.missing.length && <p role="status">{preview.missing.length} image files are missing from this copy. You can still import the available writing.</p>}
         <div className="account-actions">
           <button className="button primary" disabled={busy || (!preview.progress.essays.length && !preview.progress.prompts.length && !preview.drafts.length && !preview.progress.pieces)}
-            onClick={() => void perform(async () => {
+            onClick={() => void perform('import', async () => {
               const result = await applyImport(workspace, preview);
               setPreview(undefined);
               if (!result) { setNotice('This copy is already in your account.'); return; }
               setGeneration(value => value + 1);
               setNotice(result.conflicts ? 'Writing synced. Conflicting drafts were saved as recovery copies for download.' : 'Your older writing is now in this account.');
-            })}>{busy ? 'Working…' : 'Import into my account'}</button>
+            })}>{activeAction === 'import' ? 'Working…' : 'Import into my account'}</button>
           <button className="text-button" disabled={busy} onClick={() => setPreview(undefined)}>Cancel</button>
         </div>
       </div>}
       {recovered && <a className="text-button" download="writing-award-recovered-drafts.json" href={`data:application/json;charset=utf-8,${encodeURIComponent(recovered)}`}>Download recovered drafts</a>}
       {notice && <p role="status" className="account-status">{notice}</p>}
-      {error && <p role="alert" className="form-error">{error}</p>}
+      {error?.action === 'import' && <p role="alert" className="form-error">{error.message}</p>}
     </div>
   </section>;
   return render(workspace, panel, `${owner}:${generation}`);
