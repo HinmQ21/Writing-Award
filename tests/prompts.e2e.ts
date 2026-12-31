@@ -122,12 +122,15 @@ test('saves a pasted image and prompt type, edits the saved prompt and writing, 
     return chart.toDataURL('image/png').split(',')[1];
   });
   const image = page.getByAltText('Attached prompt image');
-  await questionField.evaluate((element, data) => {
+  const editor = page.getByRole('textbox', { name: /IELTS Writing/ });
+  await editor.focus();
+  await editor.evaluate((element, data) => {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'chart.png', { type: 'image/png' }));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   }, chartImage);
   await expect(image).toBeVisible();
+  await expect(editor).toHaveValue('');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('writing-award:draft:v1') || '{}').imageId)).toBeTruthy();
   await page.reload();
   await expect(image).toBeVisible();

@@ -100,6 +100,23 @@ test('handles letters, uploads essays, accepts chart images and preserves state 
   });
   await expect(page.getByAltText('Attached prompt image')).toHaveAttribute('src', dropped);
   await page.getByRole('button', { name: 'Remove prompt image' }).click(); await expect(page.getByAltText('Attached prompt image')).toHaveCount(0);
+  const pastedOnPage = await page.evaluate(data => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([Uint8Array.from(atob(data.split(',')[1]), c => c.charCodeAt(0))], 'screenshot.png', { type: 'image/png' }));
+    const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, dropped);
+  expect(pastedOnPage).toBe(true);
+  await expect(page.getByAltText('Attached prompt image')).toHaveAttribute('src', dropped);
+  const textPasteAllowed = await page.getByLabel('Original essay', { exact: true }).evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'Ordinary writing');
+    return element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  expect(textPasteAllowed).toBe(true);
+  await expect(page.getByLabel('Original essay', { exact: true })).toHaveValue(essay);
 });
 test('is reachable from a journal entry without changing rewards', async ({ page }) => {
   await page.goto('/#journal'); const before = await page.evaluate(() => localStorage.getItem('writing-award:v1'));

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Clipboard, ImagePlus, X } from 'lucide-react';
 import { deletePromptImage, imageSource, loadPromptImage, readPromptImage, storePromptImage } from './promptImages';
@@ -58,12 +58,15 @@ type ImageFieldProps = {
 };
 
 export function PromptImageField({ value, onChange, onReading, disabled, loading, missing, note, children }: ImageFieldProps) {
+  const fieldRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pasteRef = useRef<HTMLButtonElement>(null);
+  const pasteInstructionsId = useId();
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pasteHint, setPasteHint] = useState(false);
+  const [pasted, setPasted] = useState(false);
   useEffect(() => {
     if (pasteHint && !busy && !disabled && !loading) pasteRef.current?.focus();
   }, [pasteHint, busy, disabled, loading]);
@@ -74,6 +77,7 @@ export function PromptImageField({ value, onChange, onReading, disabled, loading
     setBusy(true);
     setError('');
     setPasteHint(false);
+    setPasted(false);
     onReading(true);
     try { await action(); }
     catch (err) { setError(err instanceof Error ? err.message : 'Could not attach the image. Please try again.'); }
@@ -89,6 +93,35 @@ export function PromptImageField({ value, onChange, onReading, disabled, loading
     await onChange(await readPromptImage(file));
   }
 
+  const handlePaste = useEffectEvent((event: ClipboardEvent) => {
+    const field = fieldRef.current;
+    const form = field?.closest('form');
+    const dialog = document.querySelector('dialog[open]');
+    if (!field || !form || event.defaultPrevented || disabled || loading || working.current) return;
+    if (dialog && !dialog.contains(field)) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (!form.contains(target) && target.closest('form, input, textarea, [contenteditable]')) return;
+
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const file = Array.from(clipboard.files).find(item => item.type.startsWith('image/'))
+      ?? Array.from(clipboard.items).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+    if (!file) return;
+    event.preventDefault();
+    void run(async () => {
+      await importFile(file);
+      setPasted(true);
+    });
+  });
+
+  useEffect(() => {
+    // Listen beyond the image controls so the shortcut works anywhere in the active workspace.
+    const onPaste = (event: ClipboardEvent) => handlePaste(event);
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
+
   function pasteFromClipboard() {
     void run(async () => {
       let clipboard: ClipboardItems;
@@ -99,6 +132,7 @@ export function PromptImageField({ value, onChange, onReading, disabled, loading
         if (type) {
           const data = await item.getType(type);
           await importFile(new File([data], 'pasted-image', { type }));
+          setPasted(true);
           return;
         }
       }
@@ -106,15 +140,10 @@ export function PromptImageField({ value, onChange, onReading, disabled, loading
     });
   }
 
-  return <div onPaste={event => {
-    const file = Array.from(event.clipboardData.files).find(item => item.type.startsWith('image/'))
-      ?? Array.from(event.clipboardData.items).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
-    if (!file) return;
-    event.preventDefault();
-    void run(() => importFile(file));
-  }}>
+  return <div>
     {children}
-    <div className="prompt-image-field" role="group" aria-label="Prompt image" aria-busy={busy || loading}
+    <div ref={fieldRef} className="prompt-image-field" role="group" aria-label="Prompt image" aria-busy={busy || loading}
+      tabIndex={disabled || busy || loading ? -1 : 0} aria-describedby={pasteInstructionsId}
       onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={event => {
         const file = event.dataTransfer.files[0];
@@ -140,10 +169,9 @@ export function PromptImageField({ value, onChange, onReading, disabled, loading
           const file = event.target.files?.[0];
           if (file) void run(() => importFile(file));
         }} />
-      {busy || loading ? <p className="prompt-image-hint" role="status">Reading image…</p> : <>
-        {!value && <p className="prompt-image-hint">Drop an image here or paste one from your clipboard.</p>}
-        {note && !value && <p className="prompt-image-hint">{note}</p>}
-      </>}
+      <p id={pasteInstructionsId} className="prompt-image-hint">Paste with Ctrl+V or ⌘V, or drop an image here.</p>
+      {note && !value && <p className="prompt-image-hint">{note}</p>}
+      <div className="prompt-image-status" role="status">{busy || loading ? 'Reading image…' : pasted ? 'Image pasted.' : ''}</div>
       {missing && !error && <p className="prompt-image-hint" role="status">The saved image is unavailable. Add it again or remove it.</p>}
       {pasteHint && <p className="prompt-image-hint" role="status">Use Ctrl+V or ⌘V here to paste your copied image.</p>}
       {error && <p className="prompt-error" role="alert">{error}</p>}
