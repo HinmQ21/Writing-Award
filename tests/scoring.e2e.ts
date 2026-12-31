@@ -130,8 +130,12 @@ test('is reachable from a journal entry without changing rewards', async ({ page
   await expect(page.getByLabel('Original essay', { exact: true })).toHaveValue(changed);
 });
 test('all scoring states reflow at mobile and desktop widths and pass automated accessibility in both themes', async ({ page }, testInfo) => {
+  async function setAuditTheme(theme: 'light' | 'dark') {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  }
   for (const theme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: theme });
+    await setAuditTheme(theme);
     for (const width of [320, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme} input ${width}`).toBe(true);
@@ -140,11 +144,11 @@ test('all scoring states reflow at mobile and desktop widths and pass automated 
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
     expect(axe.violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => ({ target: n.target, failure: n.failureSummary })) })), `${theme} form`).toEqual([]);
   }
-  await page.emulateMedia({ colorScheme: 'light' }); await page.setViewportSize(testInfo.project.name === 'mobile' ? { width: 390, height: 844 } : { width: 1440, height: 1000 });
+  await setAuditTheme('light'); await page.setViewportSize(testInfo.project.name === 'mobile' ? { width: 390, height: 844 } : { width: 1440, height: 1000 });
   await page.screenshot({ path: `.impeccable/review/scoring-input-${testInfo.project.name}.png`, fullPage: true });
   await fill(page); await page.getByRole('button', { name: 'Score IELTS essay', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Feedback for you' })).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: theme });
+    await setAuditTheme(theme);
     for (const width of [320, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme} result ${width}`).toBe(true);

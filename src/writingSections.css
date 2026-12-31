@@ -1,0 +1,44 @@
+.writing-form-prompt {
+  min-width: 0;
+  margin-inline: calc(-1 * var(--writing-workspace-gutter));
+  padding: 18px var(--writing-workspace-gutter) 20px;
+  border-block: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-primary-soft) 40%, var(--color-surface));
+}
+
+.writing-form-response {
+  min-width: 0;
+  padding-top: 20px;
+}
+
+.writing-form-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 12px;
+}
+
+.writing-form-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 800 17px/1.4 var(--font-heading);
+}
+
+.writing-form-heading h3 svg { flex: none; color: var(--color-primary); }
+.writing-form-required { color: var(--color-muted); font-size: 12px; }
+.writing-panel .writing-form-prompt { margin-top: 20px; }
+.writing-form-prompt .task-selector { margin: 0 0 16px; }
+.writing-form-prompt .practice-prompt { margin: 0; }
+.writing-form-response .practice-version-label { margin: 0 0 14px; }
+.writing-form-response .writing-note { margin-bottom: 0; }
+
+.scoring-sources { margin-bottom: 16px; }
+.scoring-sources .scoring-journal-picker { margin: 0; padding: 0; border: 0; }
+.scoring-sources .scoring-take-draft { margin-top: 4px; }
+.scoring-form-prompt .scoring-selects { margin-bottom: 16px; }
+.scoring-form-prompt .scoring-question { display: block; margin-bottom: 0; }
+.scoring-form-prompt .prompt-image-field { margin-bottom: 0; }
+.scoring-form-response .writing-form-heading .text-button { min-height: 44px; font-size: 13px; }

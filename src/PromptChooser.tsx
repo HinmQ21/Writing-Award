@@ -15,9 +15,10 @@ type Props = {
   disabled?: boolean;
   invalid?: boolean;
   prefix?: string;
+  showLegend?: boolean;
 };
 
-export default function PromptChooser({ prompts, essays, task, value, onChange, onImageReading, disabled = false, invalid = false, prefix = 'practice' }: Props) {
+export default function PromptChooser({ prompts, essays, task, value, onChange, onImageReading, disabled = false, invalid = false, prefix = 'practice', showLegend = true }: Props) {
   const [query, setQuery] = useState('');
   const { promptId, question, source, taskType: savedTaskType, category, imageId } = value;
   const selected = prompts.find(prompt => prompt.id === promptId);
@@ -41,7 +42,7 @@ export default function PromptChooser({ prompts, essays, task, value, onChange, 
   }
 
   return <fieldset className="practice-prompt" disabled={disabled} aria-describedby={helpId}>
-    <legend>Prompt for this essay <span className="prompt-required">Required</span></legend>
+    <legend className={showLegend ? undefined : 'sr-only'}>Prompt for this essay <span className="prompt-required">Required</span></legend>
     <div className="prompt-modes" role="group" aria-label="Choose prompt source">
       <button type="button" aria-pressed={!saved} onClick={() => { if (saved) setSource('new'); }}><FilePlus2 size={16} aria-hidden="true" /> New prompt</button>
       <button type="button" aria-pressed={saved} onClick={() => { if (!saved) setSource('saved'); }}><BookOpen size={16} aria-hidden="true" /> Saved prompt</button>

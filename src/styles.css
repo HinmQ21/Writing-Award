@@ -204,7 +204,7 @@ main:focus, .page-heading h1:focus { outline: none; }
 .stat-value { display: flex; align-items: baseline; gap: 6px; margin-top: 8px; font-size: 27px; font-family: var(--font-heading); font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .stat-value > span { font-size: 12px; font-weight: 600; font-family: 'Nunito Sans', sans-serif; }
 .stat p { font-size: 11px; color: var(--color-muted); margin-top: 5px; }
-.writing-panel { padding: 26px 24px 21px; border-radius: var(--radius-lg); background: var(--color-surface); border: 1px solid var(--color-border); }
+.writing-panel { --writing-workspace-gutter: 24px; padding: 26px var(--writing-workspace-gutter) 21px; border-radius: var(--radius-lg); background: var(--color-surface); border: 1px solid var(--color-border); }
 .writing-heading { display: flex; gap: 9px; align-items: center; }
 .writing-heading h2 { font-size: 21px; }
 .writing-capy-mascot { margin-left: auto; object-fit: contain; transform: translateY(-2px); }
@@ -411,7 +411,7 @@ main:focus, .page-heading h1:focus { outline: none; }
   main { padding-top: 48px; }
   .scene-stage { height: 420px; }
   .editor textarea { height: 273px; }
-  .writing-panel { padding: 32px; }
+  .writing-panel { --writing-workspace-gutter: 32px; padding-block: 32px; }
   .world-panel-heading { padding: 26px 28px 20px; }
   .world-progress { padding: 24px 28px; }
   .page-heading { margin-bottom: 40px; }
@@ -422,7 +422,7 @@ main:focus, .page-heading h1:focus { outline: none; }
   .topbar { padding-inline: 28px; }
   main { padding: 32px 28px 20px; }
   .dashboard-grid { grid-template-columns: minmax(0, 1.3fr) minmax(310px, 1fr); gap: 18px; }
-  .writing-panel { padding: 24px 20px 18px; }
+  .writing-panel { --writing-workspace-gutter: 20px; padding-block: 24px 18px; }
   .world-panel-heading, .world-progress { padding-inline: 20px; }
   .scene-hint { display: none; }
   .scene-controls { right: 12px; bottom: 12px; }
@@ -495,7 +495,7 @@ main:focus, .page-heading h1:focus { outline: none; }
   .stat-value { font-size: 28px; gap: 5px; margin-top: 8px; }
   .stat-value > span { font-size: 11px; }
   .stat p { font-size: 11px; line-height: 1.5; min-height: 27px; margin-top: 4px; }
-  .writing-panel { padding: 24px 20px 20px; }
+  .writing-panel { padding-block: 24px 20px; }
   .writing-heading h2 { font-size: 23px; }
   .writing-description { font-size: 14px; }
   .task-selector { margin-top: 24px; }
@@ -583,7 +583,7 @@ main:focus, .page-heading h1:focus { outline: none; }
   .stat-top { gap: 4px; font-size: 11px; }
   .stat p { font-size: 11px; }
   .scene-stage { height: 300px; }
-  .writing-panel { padding-inline: 16px; }
+  .writing-panel { --writing-workspace-gutter: 16px; }
   .writing-heading h2 { font-size: 21px; }
   .task-selector small { font-size: 12px; margin-left: 4px; }
   .scene-controls .icon-button { min-width: 38px; }

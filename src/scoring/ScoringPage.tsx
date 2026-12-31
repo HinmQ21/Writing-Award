@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ArrowRight, BookOpenCheck, Check, CheckCheck, ChevronDown, Download, FileText, Info, MessageSquareQuote, NotebookPen, Pencil, ScanText, ShieldCheck, Upload } from 'lucide-react';
+import { ArrowRight, BookOpen, BookOpenCheck, Check, CheckCheck, ChevronDown, Download, FileText, Info, MessageSquareQuote, NotebookPen, Pencil, ScanText, ShieldCheck, Upload } from 'lucide-react';
 import { readEssayFile, UPLOAD_ACCEPT } from '../uploads';
 import TaskFields, { CATEGORY_LABELS, TASK_LABELS } from './TaskFields';
 import { PromptImageField, PromptImagePreview, useStoredPromptImage } from '../PromptImageField';
@@ -194,35 +194,60 @@ export default function ScoringPage({ prefill, essays = [], prompts = [] }: { pr
           {configured === false && <div className="scoring-notice"><Info size={18} aria-hidden="true" /><p>Grading service is disabled. Please configure GEMINI_API_KEY on the server and restart the app.</p></div>}
           {error && <div ref={errorRef} className="scoring-error" tabIndex={-1} role="alert"><strong>Unable to grade essay</strong><p>{error}</p>{invalid.map(field => <a key={field} href={`#scoring-${field}`} onClick={e => { e.preventDefault(); document.getElementById(`scoring-${field}`)?.focus(); }}>Add {field === 'question' ? 'the prompt' : 'your essay'} <ArrowRight size={14} aria-hidden="true" /></a>)}</div>}
           <fieldset disabled={busy || reading} className="scoring-fields">
-            <div className="scoring-journal-picker"><button type="button" className="button secondary" aria-expanded={picker} onClick={() => setPicker(!picker)}><NotebookPen size={17} aria-hidden="true" /> Select from journal <ChevronDown size={16} aria-hidden="true" /></button>{picker && <div><label><span className="sr-only">Find an entry in your journal to grade</span><input type="search" value={journalQuery} onChange={event => setJournalQuery(event.target.value)} placeholder="Search by title or content…" /></label><div className="journal-picker-filters" aria-label="Filter journal entries">{[0, 1, 2].map(task => <button type="button" key={task} aria-pressed={journalTask === task} onClick={() => setJournalTask(task)}>{task ? `Task ${task}` : 'All entries'}</button>)}</div><p className="scoring-help">Selecting a version loads its original text and saved prompt, when available. Check the exam type and add any required image. Your journal stays unchanged.</p><div className="journal-picker-list">{journalMatches.length ? journalMatches.map(essay => <button type="button" key={essay.id} onClick={() => {
-              loadSource(essaySource(essay, { prompts }));
-              setFileNotice(`Selected “${essay.title}”. Check the original prompt and exam type before grading.`);
-              requestAnimationFrame(() => document.getElementById('scoring-question')?.focus());
-             }}><FileText size={18} aria-hidden="true" /><span><strong>{essay.versionNumber ? `Version ${essay.versionNumber} · ` : ''}{essay.title}</strong><small>Task {essay.task} · {essay.words} words · {displayDate(essay.date)}{essay.sample ? ' · Sample essay' : ''}</small></span><ArrowRight size={17} aria-hidden="true" /></button>) : <p className="scoring-help">{essays.length ? 'No matching essays found. Try another keyword or select All entries.' : 'Your journal is empty. You can paste or upload your essay below.'}</p>}</div></div>}</div>
-            <TaskFields taskType={input.task_type} category={input.question_category} onTaskChange={changeTask}
-              onCategoryChange={category => change('question_category', category)} />
-            <PromptImageField value={input.task_image ?? savedImage.image} loading={savedImage.loading} missing={savedImage.missing}
-              disabled={busy || essayReading} onReading={setImageReading} onChange={taskImage => {
-                setImageId(undefined);
-                change('task_image', taskImage);
-              }}
-              note={input.task_type === 'academic_task_1' ? "Without an image, we can still give language feedback, but full Task Achievement and overall band scores won't be available." : undefined}>
-              <label className="scoring-field" htmlFor="scoring-question">Writing prompt <span className="scoring-field-hint">Include all prompt instructions</span></label>
-              <textarea id="scoring-question" className="scoring-question" lang="en" rows={4} value={input.question} maxLength={12_000}
-                onChange={e => change('question', e.target.value)} placeholder="Paste your IELTS Writing prompt here…"
-                aria-invalid={invalid.includes('question')} aria-describedby={invalid.includes('question') ? 'question-error' : undefined} />
-              {invalid.includes('question') && <p className="scoring-field-error" id="question-error">Please enter a prompt to grade.</p>}
-            </PromptImageField>
-            <div className="scoring-essay-label"><label htmlFor="scoring-essay">Original essay</label><button className="text-button" type="button" onClick={() => fileRef.current?.click()}><Upload size={15} aria-hidden="true" /> Upload essay</button></div>
-            <div className="scoring-editor"><textarea id="scoring-essay" lang="en" spellCheck={false} rows={11} value={input.essay} maxLength={100_000} onChange={e => change('essay', e.target.value)} placeholder="Write or paste your English essay…" aria-invalid={invalid.includes('essay')} aria-describedby="scoring-word-count scoring-word-note" /><div className="scoring-editor-footer"><span><FileText size={13} aria-hidden="true" /> Original essay preserved</span><span id="scoring-word-count"><strong>{words}</strong> words <span>/ suggested {minimum}+</span></span></div></div>
-            {invalid.includes('essay') && <p className="scoring-field-error">Please enter an essay to evaluate.</p>}
-            <p className="scoring-help" id="scoring-word-note">{words > 0 && words < minimum ? `This essay is under ${minimum} words. You can still grade it; word count doesn't automatically trigger a fixed penalty.` : 'Word (.docx), TXT, Markdown · up to 5 MB. Evaluating the original text only, no rewriting.'}</p>
-            {fileNotice && <p className="scoring-file-notice" role="status">{fileNotice}</p>}
-            <button className="text-button scoring-take-draft" type="button" onClick={usePracticeDraft}><NotebookPen size={15} aria-hidden="true" /> Get draft from writing corner</button>
+            <div className="scoring-sources">
+              <div className="scoring-journal-picker"><button type="button" className="button secondary" aria-expanded={picker} onClick={() => setPicker(!picker)}><NotebookPen size={17} aria-hidden="true" /> Select from journal <ChevronDown size={16} aria-hidden="true" /></button>{picker && <div><label><span className="sr-only">Find an entry in your journal to grade</span><input type="search" value={journalQuery} onChange={event => setJournalQuery(event.target.value)} placeholder="Search by title or content…" /></label><div className="journal-picker-filters" aria-label="Filter journal entries">{[0, 1, 2].map(task => <button type="button" key={task} aria-pressed={journalTask === task} onClick={() => setJournalTask(task)}>{task ? `Task ${task}` : 'All entries'}</button>)}</div><p className="scoring-help">Selecting a version loads its original text and saved prompt, when available. Check the exam type and add any required image. Your journal stays unchanged.</p><div className="journal-picker-list">{journalMatches.length ? journalMatches.map(essay => <button type="button" key={essay.id} onClick={() => {
+                loadSource(essaySource(essay, { prompts }));
+                setFileNotice(`Selected “${essay.title}”. Check the original prompt and exam type before grading.`);
+                requestAnimationFrame(() => document.getElementById('scoring-question')?.focus());
+               }}><FileText size={18} aria-hidden="true" /><span><strong>{essay.versionNumber ? `Version ${essay.versionNumber} · ` : ''}{essay.title}</strong><small>Task {essay.task} · {essay.words} words · {displayDate(essay.date)}{essay.sample ? ' · Sample essay' : ''}</small></span><ArrowRight size={17} aria-hidden="true" /></button>) : <p className="scoring-help">{essays.length ? 'No matching essays found. Try another keyword or select All entries.' : 'Your journal is empty. You can paste or upload your essay below.'}</p>}</div></div>}</div>
+              <button className="text-button scoring-take-draft" type="button" onClick={usePracticeDraft}><NotebookPen size={15} aria-hidden="true" /> Get draft from writing corner</button>
+            </div>
+            <section className="writing-form-prompt scoring-form-prompt" aria-labelledby="scoring-prompt-title">
+              <div className="writing-form-heading">
+                <h3 id="scoring-prompt-title"><BookOpen size={18} aria-hidden="true" /> Prompt details</h3>
+              </div>
+              <TaskFields taskType={input.task_type} category={input.question_category} onTaskChange={changeTask}
+                onCategoryChange={category => change('question_category', category)} />
+              <PromptImageField value={input.task_image ?? savedImage.image} loading={savedImage.loading} missing={savedImage.missing}
+                disabled={busy || essayReading} onReading={setImageReading} onChange={taskImage => {
+                  setImageId(undefined);
+                  change('task_image', taskImage);
+                }}
+                note={input.task_type === 'academic_task_1' ? "Without an image, we can still give language feedback, but full Task Achievement and overall band scores won't be available." : undefined}>
+                <label className="scoring-field" htmlFor="scoring-question">Writing prompt <span className="scoring-field-hint">Include all prompt instructions</span></label>
+                <textarea id="scoring-question" className="scoring-question" lang="en" rows={4} value={input.question} maxLength={12_000}
+                  onChange={e => change('question', e.target.value)} placeholder="Paste your IELTS Writing prompt here…"
+                  aria-invalid={invalid.includes('question')} aria-describedby={invalid.includes('question') ? 'question-error' : undefined} />
+                {invalid.includes('question') && <p className="scoring-field-error" id="question-error">Please enter a prompt to grade.</p>}
+              </PromptImageField>
+            </section>
+            <section className="writing-form-response scoring-form-response" aria-labelledby="scoring-response-title">
+              <div className="writing-form-heading">
+                <h3 id="scoring-response-title"><FileText size={18} aria-hidden="true" /> Your writing</h3>
+                <button className="text-button" type="button" onClick={() => fileRef.current?.click()}><Upload size={15} aria-hidden="true" /> Upload essay</button>
+              </div>
+              <label className="sr-only" htmlFor="scoring-essay">Original essay</label>
+              <div className="scoring-editor"><textarea id="scoring-essay" lang="en" spellCheck={false} rows={11} value={input.essay} maxLength={100_000} onChange={e => change('essay', e.target.value)} placeholder="Write or paste your English essay…" aria-invalid={invalid.includes('essay')} aria-describedby="scoring-word-count scoring-word-note" /><div className="scoring-editor-footer"><span><FileText size={13} aria-hidden="true" /> Original essay preserved</span><span id="scoring-word-count"><strong>{words}</strong> words <span>/ suggested {minimum}+</span></span></div></div>
+              {invalid.includes('essay') && <p className="scoring-field-error">Please enter an essay to evaluate.</p>}
+              <p className="scoring-help" id="scoring-word-note">{words > 0 && words < minimum ? `This essay is under ${minimum} words. You can still grade it; word count doesn't automatically trigger a fixed penalty.` : 'Word (.docx), TXT, Markdown · up to 5 MB. Evaluating the original text only, no rewriting.'}</p>
+              {fileNotice && <p className="scoring-file-notice" role="status">{fileNotice}</p>}
+            </section>
           </fieldset>
           <input ref={fileRef} type="file" className="sr-only" tabIndex={-1} accept={UPLOAD_ACCEPT} aria-label="Upload essay to grade" disabled={busy || reading} onChange={e => void importEssay(e.target.files?.[0])} />
           <div className="scoring-submit-area"><button className="button primary scoring-submit" type="submit" disabled={busy || reading || configured === false}>{busy ? <><span className="spinner" /> Grading essay...</> : reading ? 'Reading file...' : <><BookOpenCheck size={19} aria-hidden="true" /> Score IELTS essay <ArrowRight size={18} aria-hidden="true" /></>}</button>{busy && <button type="button" className="text-button" onClick={() => { controller.current?.abort(); setBusy(false); busyRef.current = false; setFileNotice('Stopped waiting for results. Your draft is still here.'); }}>Stop waiting</button>}<p className="scoring-privacy"><ShieldCheck size={14} aria-hidden="true" /><span>During grading, the prompt, essay, and image are sent to Gemini. Results are estimated bands, not official IELTS scores.</span></p>{storageNotice && <p className="scoring-help" role="status">{storageNotice}</p>}</div>
-        </form> : submitted && <div className="scoring-source"><div className="scoring-source-meta"><span>{TASK_LABELS[submitted.task_type]}</span><span>{countWords(submitted.essay)} words</span></div><details className="scoring-source-question"><summary>Original prompt <ChevronDown size={16} aria-hidden="true" /></summary><p lang="en">{submitted.question}</p>{image && <PromptImagePreview image={image} />}</details><p className="scoring-source-hint"><ScanText size={15} aria-hidden="true" /> Select a quote in the feedback to view it in the essay.</p><MarkedEssay text={submitted.essay} quote={quote} passage={passage} /></div>}
+        </form> : submitted && <div className="scoring-source">
+          <div className="scoring-source-meta"><span>{TASK_LABELS[submitted.task_type]}</span><span>{countWords(submitted.essay)} words</span></div>
+          <details className="scoring-source-question">
+            <summary>Original prompt <ChevronDown size={16} aria-hidden="true" /></summary>
+            <p lang="en">{submitted.question}</p>
+            {image && <PromptImagePreview image={image} />}
+          </details>
+          <section className="writing-form-response" aria-labelledby="scoring-original-title">
+            <div className="writing-form-heading"><h3 id="scoring-original-title"><FileText size={18} aria-hidden="true" /> Your writing</h3></div>
+            <p className="scoring-source-hint"><ScanText size={15} aria-hidden="true" /> Select a quote in the feedback to view it in the essay.</p>
+            <MarkedEssay text={submitted.essay} quote={quote} passage={passage} />
+          </section>
+        </div>}
       </section>
       <aside className="scoring-feedback" aria-label="IELTS grading results">
         {busy ? <div className="scoring-wait" role="status"><img src="/capy-scholar.png" alt="" width="112" height="112" /><h2>Reading every single word.</h2><p>The prompt is analyzed, and the essay is checked against 4 criteria and verified with evidence before returning results.</p><div className="scoring-wait-line"><span className="spinner" /><span>Processing · {elapsed} seconds</span></div><small>Grading may take a bit longer when extra checks are needed. You can stop waiting and keep your draft.</small></div> : result ? <div className="scoring-result">
