@@ -1,4 +1,17 @@
-.account-entry { min-height: 44px; white-space: nowrap; }
+.button.account-entry {
+  flex-shrink: 0;
+  min-width: 108px;
+  min-height: 44px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.account-entry:focus-visible { outline-offset: 3px; }
+
+@media (max-width: 460px) {
+  .topbar-actions:has(.account-entry) .demo-badge { display: none; }
+}
 .account-panel .account-form { display: grid; gap: 12px; max-width: 420px; margin-top: 16px; }
 .account-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
 .account-form input { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); font-size: 16px; }

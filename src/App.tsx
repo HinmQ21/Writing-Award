@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 import './scoring/choices.css';
 import './prompts.css';
 import './writingSections.css';
-import { BookOpenCheck, Pencil } from 'lucide-react';
+import { BookOpenCheck, LogIn, Pencil } from 'lucide-react';
 import { baseMood, capyBus, entrySteps, nextLogoPoke, reconcileSteps, REJECTED_STEPS, useCapyMood } from './capyMood';
 import type { CapyMood, CapyStep } from './capyMood';
 import { CapyMark, replayCapyLogo } from './CapyLogo';
@@ -251,7 +251,21 @@ function WritingApp({ workspace, account }: { workspace?: CloudWorkspace; accoun
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="mobile-brand"><Logo compact mood={capyMood} onReady={capyReady} onPoke={pokeLogo} /></div><span className="topbar-location"><Sprout aria-hidden="true" size={17} /> Where little things grow big</span><div className="topbar-actions"><ThemeToggle /><span className="demo-badge"><span />{workspace ? 'Account workspace' : progress.demo ? 'Demo data' : 'Stored locally'}</span>{account && !workspace && <a href="#settings" className="text-button account-entry">Sign in</a>}<button className="icon-button help-top" aria-label="How-to guide" onClick={() => setHelp(true)}><CircleHelp aria-hidden="true" size={20} /></button><a href="#settings" className="avatar" aria-label="Open settings"><img src="/capy-avatar.png" width="38" height="38" alt="Capy" /></a></div></header>
+      <header className="topbar">
+        <div className="mobile-brand"><Logo compact mood={capyMood} onReady={capyReady} onPoke={pokeLogo} /></div>
+        <span className="topbar-location"><Sprout aria-hidden="true" size={17} /> Where little things grow big</span>
+        <div className="topbar-actions">
+          <ThemeToggle />
+          <span className="demo-badge"><span />{workspace ? 'Account workspace' : progress.demo ? 'Demo data' : 'Stored locally'}</span>
+          {account && !workspace && page !== 'settings' && (
+            <button type="button" className="button primary account-entry" onClick={() => { location.hash = 'settings'; }}>
+              <LogIn aria-hidden="true" size={17} /> Sign in
+            </button>
+          )}
+          <button className="icon-button help-top" aria-label="How-to guide" onClick={() => setHelp(true)}><CircleHelp aria-hidden="true" size={20} /></button>
+          <a href="#settings" className="avatar" aria-label="Open settings"><img src="/capy-avatar.png" width="38" height="38" alt="Capy" /></a>
+        </div>
+      </header>
       <main id="main" tabIndex={-1}>
         {issue && <div className="notice error-notice" role="alert"><ShieldCheck aria-hidden="true" size={20} /><p>{issue}</p><a href="#settings">Settings <ArrowRight aria-hidden="true" size={15} /></a></div>}
         <div className="page-heading"><div><h1 tabIndex={-1} ref={headingRef}>{page === 'home' ? <>One essay, <span>one little piece of happiness.</span></> : page === 'collection' ? 'Your worlds.' : page === 'journal' ? 'Every written page, a step further.' : page === 'scoring' ? 'Understand your writing, take another step forward.' : 'Tailor your cozy corner to fit you.'}</h1><p>{page === 'home' ? 'Hello there! Let\'s build something sweet with Capy today.' : page === 'collection' ? 'Small efforts stay behind as truly beautiful things.' : page === 'journal' ? 'Every piece is kept safe. Every effort is worth remembering.' : page === 'scoring' ? 'Join Capy in reviewing your writing, finding what shines and what can shine even brighter.' : 'A few gentle tweaks for a cozy writing flow.'}</p></div><Sun aria-hidden="true" className="heading-sun" size={40} strokeWidth={1.3} /></div>
