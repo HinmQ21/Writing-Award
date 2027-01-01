@@ -14,7 +14,7 @@ UI dùng `impeccable` và `ui-ux-pro-max`, kế thừa ivory/lavender/Capy, Nuni
 
 ## API
 
-### Correction review (v2.0 parallel diagnostics)
+### Correction review (v2.1 parallel diagnostics)
 
 `POST /api/corrections` accepts the same original `ScoringInput` as `/api/score`. It runs independently and **in parallel** with `/api/score` when the user clicks **Score IELTS essay** (and can also be stopped or retried individually inside **Corrections & next steps**); it never accepts or changes a band. It uses the existing origin/body/content-type protections, 55-second deadline and streaming envelope in Netlify. A failure or stop in the correction review keeps the visible band assessment and original essay intact.
 
@@ -52,11 +52,11 @@ Optional `GEMINI_FEEDBACK_MODEL` selects the diagnostic/verifier model; otherwis
 1. Code kiểm tra input và đếm từ theo cùng quy tắc Unicode với góc luyện viết. Không chặn bài thiếu 150/250 từ và không trừ band tự động.
 2. `task-parser` (`ANALYZER_PROMPT`, `thinkingLevel: 'low'`) phân tích đề + category/checklist; với Academic Task 1 có ảnh, trích xuất thêm `visual_facts` trực tiếp từ hình (không bịa số liệu). Category hint không được xem là ground truth.
 3. Hai nhánh chấm độc lập chạy **song song** (`thinkingLevel: 'medium'`): **Content & Discourse** (`TA/TR` + `CC`) và **Language** (`LR` + `GRA`), mỗi nhánh chỉ nhận đúng official May 2023 band descriptors cho các tiêu chí mình phụ trách để tránh halo effect chéo miền. Với Academic Task 1 thiếu ảnh, bỏ qua gọi AI cho `TA` và trả `band: null` một cách tất định.
-4. Schema gửi Gemini áp dụng `propertyOrdering` buộc model chọn `evidence_ids` (trích nguyên văn từ bài gốc), viết `reason` và `adjacent_band_decision` (so sánh band liền kề theo nguyên tắc positive-fit trước, không dùng lỗi được phép ở Band N để hạ xuống Band N-1) **trước khi** xuất `band` và `next_band_gap`. AJV kiểm tra JSON Schema, đúng 4 tiêu chí, band 0–9, quote nguyên văn từng ký tự và non-zero band phải có bằng chứng.
+4. Schema gửi Gemini áp dụng `propertyOrdering` buộc model chọn `evidence_ids` (trích nguyên văn từ bài gốc), viết `reason` và `adjacent_band_decision` (kiểm tra hai chiều với cả band liền trên và liền dưới theo nguyên tắc cân lỗi theo tác động tới người đọc) **trước khi** xuất `band` và `next_band_gap`. AJV kiểm tra JSON Schema, đúng 4 tiêu chí, band 0–9, quote nguyên văn từng ký tự và non-zero band phải có bằng chứng.
 5. Chỉ khi có lỗi cứng, mâu thuẫn nội tại, khoảng cách điểm bất thường (`>= 3` band giữa các tiêu chí) hoặc grader tự gắn cờ `needs_review`: Band Adjudicator (`audit`) rà soát và chỉ chấm lại đúng tiêu chí bị gắn cờ tối đa một lần; band còn lại giữ nguyên. Lỗi cứng không thể được audit bỏ qua; nếu còn lỗi trả `review_required`.
 6. Code lấy trung bình 4 band, làm tròn gần nhất 0.5, trường hợp nằm giữa làm tròn lên: 6.25 → 6.5, 6.75 → 7.0. Không tính Writing module band Task 1 + Task 2.
 
-Từ `ielts_scoring_v1.2.1_source_evidence` (tiếp tục duy trì ở `ielts_scoring_v2.2_calibrated_rubric`), server tách các đoạn nguyên văn của bài gốc thành danh mục có ID (`s1`, `s2`, ...). Schema nội bộ gửi grader dùng `evidence_ids` giới hạn trong danh mục này; server chuyển từng ID về chính đoạn gốc rồi mới chạy validator như trên. API và frontend vẫn nhận `evidence_quotes[]`; không thay nội dung bài, chuẩn hóa quote gần đúng, chọn band bằng code hoặc bỏ qua validator. ID không tồn tại bị từ chối.
+Từ `ielts_scoring_v1.2.1_source_evidence` (tiếp tục duy trì ở `ielts_scoring_v2.4_reader_impact`), server tách các đoạn nguyên văn của bài gốc thành danh mục có ID (`s1`, `s2`, ...). Schema nội bộ gửi grader dùng `evidence_ids` giới hạn trong danh mục này; server chuyển từng ID về chính đoạn gốc rồi mới chạy validator như trên. API và frontend vẫn nhận `evidence_quotes[]`; không thay nội dung bài, chuẩn hóa quote gần đúng, chọn band bằng code hoặc bỏ qua validator. ID không tồn tại bị từ chối.
 
 Một lượt chấm thông thường gọi model **3 lần** (`analyze` + 2 nhánh grader song song), chạy đồng thời với `/api/corrections` (3 lần: 2 nhánh detector song song + 1 blind verifier). Chuỗi dự phòng đa tầng (`primary` → `GLM` nếu cấu hình → `GEMINI_*_FALLBACK_MODEL`) xử lý HTTP 429/503 và lỗi kết nối tạm thời trong deadline 55 giây. System instruction tách khỏi dữ liệu đề/bài/ảnh và yêu cầu bỏ qua mọi chỉ dẫn nhúng trong dữ liệu.
 

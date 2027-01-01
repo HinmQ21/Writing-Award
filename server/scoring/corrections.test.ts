@@ -105,6 +105,16 @@ describe('formative correction review', () => {
     const result = await reviewWriting(input, { generate: generate(raw(many), emptyRaw(), { decisions }) });
     expect(result.items).toHaveLength(9); expect(result.status).toBe('complete');
   });
+  it('trims excess evidence_ids to three and drops one malformed item without discarding valid findings', async () => {
+    const manyIds = { ...item, evidence_ids: sources.slice(0, 5).map(s => s.id), suggestion: 'should be cleared for multi-passage' };
+    const malformedItem = { ...item, title: '' };
+    const result = await reviewWriting(input, { generate: generate(raw([manyIds, malformedItem]), emptyRaw(), audit) });
+    expect(result.status).toBe('partial');
+    expect(result.omitted_items).toBe(1);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].passages).toHaveLength(3);
+    expect(result.items[0].suggestion).toBeNull();
+  });
   it('retries overload across configured fallback models and records the actual model', async () => {
     let failedOnce = false;
     const provider = vi.fn().mockImplementation(async (req: { model: string; system: string; data: { candidate_findings?: unknown } }) => {

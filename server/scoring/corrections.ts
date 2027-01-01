@@ -10,7 +10,7 @@ import { sourceEvidence } from './evidence';
 import { ProviderError } from './gemini';
 import { parseInput, schemaErrors } from './schemas';
 
-export const REVIEW_VERSION = 'ielts_corrections_v2.0';
+export const REVIEW_VERSION = 'ielts_corrections_v2.1';
 
 const LANGUAGE_CATEGORIES = ['grammar', 'vocabulary', 'spelling', 'punctuation'] as const;
 const DISCOURSE_CATEGORIES = ['organisation', 'development', 'task_fulfilment'] as const;
@@ -24,6 +24,7 @@ SCOPE: Diagnose ONLY language issues in categories grammar, vocabulary, spelling
 - Map grammar/punctuation -> grammatical_range_accuracy; vocabulary/spelling -> lexical_resource.
 - kind=error ONLY for a high-confidence, demonstrable language problem (confidence=high), such as meaning-reversing word choice (e.g. 'financial dependence' when context means 'financial independence'), wrong verb complementation/collocation (e.g. 'studying university' -> 'studying at university'), clear tense/agreement/article/word-form/spelling/punctuation errors.
 - kind=improvement for optional refinement or an ambiguous construction worth clarifying (confidence=medium or high). Resolve relative-clause referents before diagnosing agreement: comma + 'which' with a singular verb may refer to an entire preceding proposition—mark ambiguous referent cases as improvement, not a forced agreement error.
+- Check every sentence, including agreement when a long phrase separates subject and verb, and words that are correctly spelled but contradict the surrounding argument. When one sentence has several errors, cover them all in one item with a fully corrected sentence.
 - British/American variants (e.g. organise/organize), valid simple accurate sentences, personal style and grammatical alternatives are NOT errors. Do not force sophisticated synonyms.
 - For a single-source issue (1 evidence_id), suggestion may be a minimally corrected version of that exact source sentence, preserving stance, facts, voice and unrelated wording. For multi-source items (2–3 evidence_ids), suggestion MUST be null. Every item MUST have at least 1 evidence_id.`;
 
@@ -31,7 +32,7 @@ export const DISCOURSE_DIAGNOSTIC_PROMPT = `${COMMON_RULES}
 SCOPE: Diagnose ONLY task, argument, and discourse issues in categories organisation, development, and task_fulfilment (up to 5 focused, non-duplicated items). Do NOT report grammar, vocabulary, spelling, or punctuation issues.
 - Map organisation -> coherence_cohesion; development/task_fulfilment -> task_response for Task 2, task_achievement for Task 1.
 - Check task-specific requirements: Academic Task 1 overview/key features/accurate data comparisons (ONLY when image_attached is true; without an image, DO NOT verify unseen figures or allege chart inaccuracies—note this in limitations), General Training Task 1 recipient/purpose/every bullet point/tone, Task 2 all prompt parts/clear position/relevant logical development and causal support.
-- kind=error (confidence=high) ONLY when a genuine explicit task requirement is missing, contradicted, or clearly off-topic, or an Academic Task 1 figure clearly contradicts the attached image. Do NOT invent a missing opinion when the essay states one.
+- kind=error (confidence=high) ONLY when a genuine explicit task requirement is missing, contradicted, or clearly off-topic, or an Academic Task 1 figure clearly contradicts the attached image. Do NOT invent a missing opinion when the essay states one. A requirement is what the instruction or question itself asks for; a background statement in the prompt is not one, so content missing relative to it is at most an improvement. Re-read the whole essay before claiming that something is absent.
 - Weak causal links (e.g. jumping from a premise to an unsupported conclusion), underdeveloped arguments, repetition, unclear topic sentences, or mechanical cohesion MUST be kind=improvement.
 - suggestion MUST always be null: give an actionable revision instruction in action instead of rewriting paragraphs or inventing statistics/examples.
 - If the issue is a whole-essay omission or global structure problem, use evidence_ids: [] (do not fabricate a span for something absent).`;
@@ -153,13 +154,28 @@ export async function reviewWriting(raw: unknown, options: EngineOptions): Promi
     call(DISCOURSE_DIAGNOSTIC_PROMPT, data, discourseSchema, !!input.task_image),
   ]);
 
-  const checkRaw = (val: unknown, schema: object) => {
-    const loose = structuredClone(schema) as { properties: { items: { maxItems?: number; items: { properties: { evidence_ids: { items: Record<string, unknown> } } } } } };
-    // The provider never sees maxItems; an extra finding must not discard the review (the merge below caps the total).
-    delete loose.properties.items.maxItems;
-    Reflect.deleteProperty(loose.properties.items.items.properties.evidence_ids.items, 'enum');
-    if (schemaErrors(loose, val).length) throw new ProviderError('invalid_response', 'The correction review was incomplete. Your assessment is unchanged; please try again.');
-    return val as { items: RawItem[]; limitations: string[] };
+  // The provider never sees length limits, so one oversized finding must not discard the whole review:
+  // trim repeated examples to three, drop findings that are still malformed, and report how many were dropped.
+  let malformed = 0;
+  const checkRaw = (val: unknown, schema: ReturnType<typeof scopedReviewSchema>) => {
+    const loose = structuredClone(schema);
+    Reflect.deleteProperty(loose.properties.items, 'maxItems');
+    const itemSchema = loose.properties.items.items;
+    Reflect.deleteProperty(itemSchema.properties.evidence_ids.items, 'enum');
+    const incomplete = () => new ProviderError('invalid_response', 'The correction review was incomplete. Your assessment is unchanged; please try again.');
+    const source = val as { items?: unknown; limitations?: unknown } | null;
+    if (!source || !Array.isArray(source.items)) throw incomplete();
+    const items = source.items.map((item: unknown) => {
+      const ids = (item as { evidence_ids?: unknown } | null)?.evidence_ids;
+      if (!Array.isArray(ids)) return item;
+      const evidence_ids = [...new Set(ids)].slice(0, 3);
+      return { ...(item as object), evidence_ids, ...(evidence_ids.length > 1 ? { suggestion: null } : {}) };
+    }).filter(item => !schemaErrors(itemSchema, item).length);
+    if (source.items.length && !items.length) throw incomplete();
+    const checked = { ...source, items };
+    if (schemaErrors(loose, checked).length) throw incomplete();
+    malformed += source.items.length - items.length;
+    return checked as { items: RawItem[]; limitations: string[] };
   };
   const langParsed = checkRaw(languageRaw, languageSchema);
   const discParsed = checkRaw(discourseRaw, discourseSchema);
@@ -170,6 +186,7 @@ export async function reviewWriting(raw: unknown, options: EngineOptions): Promi
   const mergedLimitations = [...new Set([...langParsed.limitations, ...discParsed.limitations])].slice(0, 8);
 
   const review = validateReview({ items: mergedItems, limitations: mergedLimitations }, input, sources);
+  if (malformed) { review.omitted_items += malformed; review.status = 'partial'; review.limitations.push(`${malformed} finding(s) were incomplete and were omitted.`); }
   if (review.items.length) {
     // Blind verification: strip detector's explanation and impact to prevent confirmation bias.
     const blindCandidates = review.items.map(item => ({
