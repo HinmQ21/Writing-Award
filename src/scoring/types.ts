@@ -24,6 +24,7 @@ export type ScoringInput = {
 export type TaskAnalysis = {
   question_category: QuestionCategory | null; classification_confidence: Confidence;
   classification_notes: string; task_requirements: string[]; potential_missing_context: string[];
+  visual_facts?: string[];
 };
 export type Criterion = { band: number | null; reason: string; evidence_quotes: string[]; next_band_gap: string };
 export type ExaminerOutput = { status: ScoringStatus; criteria: Partial<Record<CriterionKey, Criterion>>; quality_flags: string[] };

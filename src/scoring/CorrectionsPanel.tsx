@@ -3,35 +3,33 @@ import { ArrowRight, Check, ChevronDown, ScanText, SpellCheck } from 'lucide-rea
 import type { CorrectionsResult, ReviewPassage } from './corrections';
 import type { ScoringInput } from './types';
 import { criterionKeys } from './types';
-import { submitCorrections } from './client';
 
 const labels: Record<string, string> = { task_response: 'Task Response', task_achievement: 'Task Achievement', coherence_cohesion: 'Coherence & Cohesion', lexical_resource: 'Lexical Resource', grammatical_range_accuracy: 'Grammar & Accuracy', grammar: 'Grammar', vocabulary: 'Vocabulary', spelling: 'Spelling', punctuation: 'Punctuation', organisation: 'Organisation', development: 'Development', task_fulfilment: 'Task fulfilment' };
 
-export default function CorrectionsPanel({ input, onLocate, onResult }: { input: ScoringInput; onLocate: (passage: ReviewPassage) => void; onResult: (result: CorrectionsResult) => void }) {
-  const [review, setReview] = useState<CorrectionsResult | null>(null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+export type CorrectionsPanelProps = {
+  input: ScoringInput;
+  review: CorrectionsResult | null;
+  busy: boolean;
+  error: string;
+  notice: string;
+  visible: boolean;
+  onStart: () => void;
+  onStop: () => void;
+  onLocate: (passage: ReviewPassage) => void;
+};
+
+export default function CorrectionsPanel({ input, review, busy, error, notice, visible, onStart, onStop, onLocate }: CorrectionsPanelProps) {
   const [kind, setKind] = useState('all'), [criterion, setCriterion] = useState('all');
-  const request = useRef<AbortController | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  async function load() {
-    if (request.current) return;
-    const abort = new AbortController(); request.current = abort;
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const result = await submitCorrections(input, abort.signal);
-      if (abort.signal.aborted) return;
-      setReview(result); onResult(result);
-    } catch (err) {
-      if (!abort.signal.aborted) { setError(err instanceof Error ? err.message : 'Could not review this essay. Please try again.'); requestAnimationFrame(() => errorRef.current?.focus({ preventScroll: true })); }
-    } finally { if (request.current === abort) { request.current = null; setBusy(false); } }
-  }
+  useEffect(() => {
+    if (error && visible) requestAnimationFrame(() => errorRef.current?.focus({ preventScroll: true }));
+  }, [error, visible]);
   const matches = review?.items.filter(item => (kind === 'all' || item.kind === kind) && (criterion === 'all' || item.criterion === criterion)) ?? [];
   return <section className="corrections-panel" aria-labelledby="corrections-heading">
     <h3 id="corrections-heading">Learn what to change, and why</h3>
     <p className="corrections-intro">Review specific language errors and ways to strengthen your ideas. Suggestions refer to the assessed original; your essay and band stay unchanged.</p>
-    {!review && !busy && <div className="corrections-start"><SpellCheck size={26} aria-hidden="true" /><p>Get a focused review with original passages, explanations and suggested fixes. Errors and optional improvements are labelled separately.</p><button type="button" className="button primary" onClick={() => void load()}>{error ? 'Try review again' : 'Review my essay'}<ArrowRight size={17} aria-hidden="true" /></button><small>This sends the original prompt, essay and any attached image to Gemini or the GLM fallback for a separate review.</small></div>}
-    {busy && <div className="corrections-loading"><p role="status"><span className="spinner" /> Looking for useful corrections and next steps…</p><button className="text-button" type="button" onClick={() => { request.current?.abort(); request.current = null; setBusy(false); setNotice('Review stopped. Your band assessment and essay are unchanged.'); }}>Stop review</button></div>}
+    {!review && !busy && <div className="corrections-start"><SpellCheck size={26} aria-hidden="true" /><p>Get a focused review with original passages, explanations and suggested fixes. Errors and optional improvements are labelled separately.</p><button type="button" className="button primary" onClick={onStart}>{error ? 'Try review again' : 'Review my essay'}<ArrowRight size={17} aria-hidden="true" /></button><small>This sends the original prompt, essay and any attached image to Gemini or the GLM fallback for an independent review.</small></div>}
+    {busy && <div className="corrections-loading"><p role="status"><span className="spinner" /> Looking for useful corrections and next steps…</p><button className="text-button" type="button" onClick={onStop}>Stop review</button></div>}
     {notice && <p className="scoring-help" role="status">{notice}</p>}
     {error && <div className="corrections-error" role="alert" ref={errorRef} tabIndex={-1}><strong>Could not complete the correction review</strong><p>{error}</p><p>Your band assessment and original essay are still available.</p></div>}
     {review && <>

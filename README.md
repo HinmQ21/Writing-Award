@@ -47,7 +47,7 @@ GEMINI_EXAMINER_MODEL=gemini-3.8-flash
 GEMINI_EXAMINER_FALLBACK_MODEL=gemini-3.5-flash-lite
 ```
 
-Khi Gemini trả HTTP 429/503, mỗi vai trò phân tích hoặc chấm có thể chuyển sang model dự phòng một lần. Lần gọi dự phòng giữ nguyên ảnh, rubric và các bước kiểm tra kết quả. Để trống biến dự phòng để tắt. Nếu dùng `GEMINI_EXAMINER_MODEL=gemini-3.5-flash-lite`, có thể đặt `GEMINI_EXAMINER_FALLBACK_MODEL=gemini-3.1-flash-lite`. Nội dung đề, bài và ảnh được gửi tới Gemini khi bạn chủ động chấm. Bài thiếu số từ vẫn được đánh giá. Với Academic Task 1 thiếu ảnh, kết quả bỏ trống điểm Task Achievement và điểm tổng. Band là ước lượng, chưa được hiệu chuẩn bằng bộ bài có điểm giám khảo.
+Khi Gemini trả HTTP 429/503, mỗi vai trò phân tích hoặc chấm chuyển lần lượt qua các model dự phòng đã cấu hình (GLM trước nếu có, rồi tới model dự phòng Gemini). Lần gọi dự phòng giữ nguyên ảnh, rubric và các bước kiểm tra kết quả. Để trống biến dự phòng để tắt. Nếu dùng `GEMINI_EXAMINER_MODEL=gemini-3.5-flash-lite`, có thể đặt `GEMINI_EXAMINER_FALLBACK_MODEL=gemini-3.1-flash-lite`. Nội dung đề, bài và ảnh được gửi tới Gemini khi bạn chủ động chấm. Bài thiếu số từ vẫn được đánh giá. Với Academic Task 1 thiếu ảnh, kết quả bỏ trống điểm Task Achievement và điểm tổng. Band là ước lượng, chưa được hiệu chuẩn bằng bộ bài có điểm giám khảo.
 
 API chạy cùng Vite khi `npm run dev`. Production có sẵn Netlify Function `/api/score`; đặt `GEMINI_API_KEY` trong environment của Netlify Functions rồi redeploy. Static hosting hoặc `npm run preview` riêng không phục vụ API. Xem [hướng dẫn triển khai, API, rubric và benchmark](docs/ielts-scoring-implementation.md).
 

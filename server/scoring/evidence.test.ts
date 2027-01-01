@@ -5,7 +5,7 @@ import { TASK_TYPES, criterionKeys } from '../../src/scoring/types';
 import { prepareEvidence, sourceEvidence } from './evidence';
 import { scoreWriting } from './engine';
 import { createGemini } from './gemini';
-import { auditSchema, criterionSchema, examinerSchema } from './schemas';
+import { auditSchema, criterionGroupSchema, criterionSchema, examinerSchema, singleCriterionSchema } from './schemas';
 
 const input = career as ScoringInput;
 const analysis = { question_category: 'discussion', classification_confidence: 'high', classification_notes: 'Both views and a personal opinion are requested.', task_requirements: ['Discuss higher education.', 'Discuss getting a job.', 'Give an opinion.'], potential_missing_context: [] };
@@ -30,20 +30,40 @@ describe('original source evidence', () => {
     expect(sources.every(source => !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/u.test(source.text))).toBe(true);
   });
 
-  it('scores the reported case using source IDs and returns only exact original quotations', async () => {
+  it('scores the reported case using source IDs with evidence ordered before band and returns only exact original quotations', async () => {
     const sources = sourceEvidence(input.essay);
     const source = (text: string) => sources.find(item => item.text.includes(text))!.id;
-    const criterion = (id: string) => ({ band: 7, reason: 'The argument is supported but could be more precise.', evidence_ids: [id], next_band_gap: 'Develop the supporting points more precisely.' });
-    const fetcher = vi.fn().mockResolvedValueOnce(response(analysis)).mockResolvedValueOnce(response({
-      status: 'scored', quality_flags: [], criteria: {
-        task_response: criterion(source('people believed')),
-        coherence_cohesion: criterion(source('Secondly, the earlier')),
-        lexical_resource: criterion(source('early financial dependence')),
-        grammatical_range_accuracy: criterion(source('which plays an important role')),
-      },
-    }));
+    const criterion = (id: string) => ({
+      evidence_ids: [id],
+      reason: 'The argument is supported but could be more precise.',
+      adjacent_band_decision: 'Meets Band 7 positive descriptors; lacks Band 8 precision.',
+      band: 7,
+      next_band_gap: 'Develop the supporting points more precisely.',
+      needs_review: false,
+    });
+    const fetcher = vi.fn().mockImplementation(async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body);
+      const data = JSON.parse(body.contents[0].parts[0].text).untrusted_candidate_data;
+      if (!data.requested_criteria) return response(analysis);
+      if (data.requested_criteria.includes('task_response')) {
+        return response({
+          criteria: {
+            task_response: criterion(source('people believed')),
+            coherence_cohesion: criterion(source('Secondly, the earlier')),
+          },
+          quality_flags: [],
+        });
+      }
+      return response({
+        criteria: {
+          lexical_resource: criterion(source('early financial dependence')),
+          grammatical_range_accuracy: criterion(source('which plays an important role')),
+        },
+        quality_flags: [],
+      });
+    });
     const result = await scoreWriting(input, { generate: createGemini('test-key', fetcher) });
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
     expect(result.status).toBe('scored');
     expect(result.estimated_overall_band).toBe(7);
     expect(Object.values(result.criteria!).every(item => item.evidence_quotes.every(quote => input.essay.includes(quote)))).toBe(true);
@@ -51,14 +71,32 @@ describe('original source evidence', () => {
     expect(result.criteria?.coherence_cohesion?.evidence_quotes[0]).toContain('Secondly, the earlier');
     expect(JSON.stringify(result)).not.toContain('evidence_ids');
 
-    const body = JSON.parse(fetcher.mock.calls[1][1].body);
+    const discourseCall = fetcher.mock.calls.find(call => JSON.parse(call[1].body).contents[0].parts[0].text.includes('task_response'))!;
+    const body = JSON.parse(discourseCall[1].body);
     const data = JSON.parse(body.contents[0].parts[0].text).untrusted_candidate_data;
     expect(data.original_essay).toBe(input.essay);
     expect(data.original_evidence).toEqual(sources);
     const property = body.generationConfig.responseJsonSchema.properties.criteria.properties.task_response;
     expect(property.properties.evidence_ids.items.enum).toEqual(sources.map(item => item.id));
     expect(property.properties.evidence_quotes).toBeUndefined();
+    expect(property.propertyOrdering.indexOf('evidence_ids')).toBeLessThan(property.propertyOrdering.indexOf('band'));
+    expect(property.propertyOrdering.indexOf('reason')).toBeLessThan(property.propertyOrdering.indexOf('band'));
     expect(examinerSchema(input.task_type).properties.criteria.properties.task_response.properties).toHaveProperty('evidence_quotes');
+    expect(criterionGroupSchema(['task_response']).properties.criteria.properties.task_response.properties).toHaveProperty('adjacent_band_decision');
+  });
+
+  it('supports single-criterion evidence transport with evidence ordered before band', () => {
+    const transport = prepareEvidence(singleCriterionSchema, { original_essay: input.essay })!;
+    expect(transport.schema.propertyOrdering).toEqual(['evidence_ids', 'reason', 'adjacent_band_decision', 'needs_review', 'band', 'next_band_gap']);
+    const resolved = transport.resolve({
+      evidence_ids: ['s1'],
+      reason: 'Clear topic sentence.',
+      adjacent_band_decision: 'Meets Band 7.',
+      needs_review: false,
+      band: 7,
+      next_band_gap: 'Extend examples.',
+    });
+    expect(resolved).toMatchObject({ band: 7, evidence_quotes: [sourceEvidence(input.essay)[0].text] });
   });
 
   it.each([

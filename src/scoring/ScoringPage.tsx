@@ -12,7 +12,7 @@ import { displayDate, essaySource, practiceTaskType } from '../model';
 import type { Essay, ScoringEssay, WritingPrompt } from '../model';
 import { countWords, criterionKeys, IMAGE_TYPES, normalizeCategory, TASK_TYPES } from './types';
 import type { CriterionKey, ScoringInput, ScoringResult, TaskType } from './types';
-import { submitScoring } from './client';
+import { submitCorrections, submitScoring } from './client';
 import './scoring.css';
 
 const DRAFT = 'writing-award:scoring-draft:v1';
@@ -99,11 +99,16 @@ export default function ScoringPage({ prefill, essays = [], prompts = [], draftS
   const [quote, setQuote] = useState('');
   const [passage, setPassage] = useState<ReviewPassage | null>(null);
   const [corrections, setCorrections] = useState<CorrectionsResult | null>(null);
+  const [correctionsBusy, setCorrectionsBusy] = useState(false);
+  const [correctionsError, setCorrectionsError] = useState('');
+  const [correctionsNotice, setCorrectionsNotice] = useState('');
   const [feedbackView, setFeedbackView] = useState<'assessment' | 'corrections'>('assessment');
   const [fileNotice, setFileNotice] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const controller = useRef<AbortController | null>(null);
+  const reviewController = useRef<AbortController | null>(null);
+  const previousCorrections = useRef<CorrectionsResult | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -117,7 +122,7 @@ export default function ScoringPage({ prefill, essays = [], prompts = [], draftS
   useEffect(() => {
     const check = new AbortController();
     void fetch('/api/score', { signal: check.signal }).then(r => r.json()).then(data => { if (typeof data.configured === 'boolean') setConfigured(data.configured); }).catch(() => {});
-    return () => { check.abort(); controller.current?.abort(); uploadController.current?.abort(); };
+    return () => { check.abort(); controller.current?.abort(); reviewController.current?.abort(); uploadController.current?.abort(); };
   }, []);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -147,19 +152,66 @@ export default function ScoringPage({ prefill, essays = [], prompts = [], draftS
     catch (err) { if (!upload.signal.aborted) setError(err instanceof Error ? err.message : 'Could not read the essay file.'); }
     finally { if (uploadController.current === upload) { setReading(false); if (fileRef.current) fileRef.current.value = ''; } }
   }
+  async function runCorrections(snapshot: ScoringInput) {
+    reviewController.current?.abort();
+    const abort = new AbortController();
+    reviewController.current = abort;
+    setCorrections(null);
+    setCorrectionsBusy(true);
+    setCorrectionsError('');
+    setCorrectionsNotice('');
+    try {
+      const review = await submitCorrections(snapshot, abort.signal);
+      if (abort.signal.aborted) return;
+      setCorrections(review);
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        setCorrectionsError(err instanceof Error ? err.message : 'Could not review this essay. Please try again.');
+      }
+    } finally {
+      if (reviewController.current === abort) {
+        reviewController.current = null;
+        setCorrectionsBusy(false);
+      }
+    }
+  }
+  function stopCorrections() {
+    reviewController.current?.abort();
+    reviewController.current = null;
+    setCorrectionsBusy(false);
+    setCorrectionsNotice('Review stopped. Your band assessment and essay are unchanged.');
+  }
+  // A failed or stopped grading keeps the previous result on screen, so its own corrections must come back with it.
+  function discardParallelReview() {
+    reviewController.current?.abort();
+    reviewController.current = null;
+    setCorrectionsBusy(false);
+    setCorrectionsError('');
+    setCorrectionsNotice('');
+    setCorrections(previousCorrections.current);
+  }
   async function submit(event: FormEvent) {
     event.preventDefault(); if (busyRef.current || reading) return;
     const fields = [!input.question.trim() && 'question', !input.essay.trim() && 'essay'].filter(Boolean) as string[];
     if (fields.length) { setInvalid(fields); setError('Please add both the prompt and your essay so Capy has enough to work with!'); requestAnimationFrame(() => errorRef.current?.focus()); return; }
     busyRef.current = true; setBusy(true); setElapsed(0); setError(''); setInvalid([]);
     const abort = new AbortController(); controller.current = abort;
+    const snapshot = structuredClone({ ...input, task_image: input.task_image ?? savedImage.image ?? null });
+    // Run grading and diagnostic corrections independently in parallel.
+    previousCorrections.current = corrections;
+    void runCorrections(snapshot);
     try {
-      const snapshot = structuredClone({ ...input, task_image: input.task_image ?? savedImage.image ?? null });
       const response = await submitScoring(snapshot, abort.signal);
       if (abort.signal.aborted) return;
-      setResult(response); setSubmitted(snapshot); setSelected(criterionKeys(snapshot.task_type)[0]); setQuote(''); setPassage(null); setCorrections(null); setFeedbackView('assessment'); setEditing(false);
+      setResult(response); setSubmitted(snapshot); setSelected(criterionKeys(snapshot.task_type)[0]); setQuote(''); setPassage(null); setFeedbackView('assessment'); setEditing(false);
       requestAnimationFrame(() => resultsRef.current?.focus({ preventScroll: true }));
-    } catch (err) { if (!abort.signal.aborted) { setError(err instanceof Error ? err.message : 'Couldn\'t grade this essay. Please try again.'); requestAnimationFrame(() => errorRef.current?.focus()); } }
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        discardParallelReview();
+        setError(err instanceof Error ? err.message : 'Couldn\'t grade this essay. Please try again.');
+        requestAnimationFrame(() => errorRef.current?.focus());
+      }
+    }
     finally { if (controller.current === abort) { busyRef.current = false; setBusy(false); } }
   }
   function loadSource(source: ScoringSource) {
@@ -236,7 +288,7 @@ export default function ScoringPage({ prefill, essays = [], prompts = [], draftS
             </section>
           </fieldset>
           <input ref={fileRef} type="file" className="sr-only" tabIndex={-1} accept={UPLOAD_ACCEPT} aria-label="Upload essay to grade" disabled={busy || reading} onChange={e => void importEssay(e.target.files?.[0])} />
-          <div className="scoring-submit-area"><button className="button primary scoring-submit" type="submit" disabled={busy || reading || configured === false}>{busy ? <><span className="spinner" /> Grading essay...</> : reading ? 'Reading file...' : <><BookOpenCheck size={19} aria-hidden="true" /> Score IELTS essay <ArrowRight size={18} aria-hidden="true" /></>}</button>{busy && <button type="button" className="text-button" onClick={() => { controller.current?.abort(); setBusy(false); busyRef.current = false; setFileNotice('Stopped waiting for results. Your draft is still here.'); }}>Stop waiting</button>}<p className="scoring-privacy"><ShieldCheck size={14} aria-hidden="true" /><span>During grading, the prompt, essay, and image are sent to Gemini or the GLM fallback. Results are estimated bands, not official IELTS scores.</span></p>{storageNotice && <p className="scoring-help" role="status">{storageNotice}</p>}</div>
+          <div className="scoring-submit-area"><button className="button primary scoring-submit" type="submit" disabled={busy || reading || configured === false}>{busy ? <><span className="spinner" /> Grading essay...</> : reading ? 'Reading file...' : <><BookOpenCheck size={19} aria-hidden="true" /> Score IELTS essay <ArrowRight size={18} aria-hidden="true" /></>}</button>{busy && <button type="button" className="text-button" onClick={() => { controller.current?.abort(); discardParallelReview(); setBusy(false); busyRef.current = false; setFileNotice('Stopped waiting for results. Your draft is still here.'); }}>Stop waiting</button>}<p className="scoring-privacy"><ShieldCheck size={14} aria-hidden="true" /><span>During grading and the correction review, the prompt, essay, and image are sent to Gemini or the GLM fallback. Results are estimated bands, not official IELTS scores.</span></p>{storageNotice && <p className="scoring-help" role="status">{storageNotice}</p>}</div>
         </form> : submitted && <div className="scoring-source">
           <div className="scoring-source-meta"><span>{TASK_LABELS[submitted.task_type]}</span><span>{countWords(submitted.essay)} words</span></div>
           <details className="scoring-source-question">
@@ -252,12 +304,12 @@ export default function ScoringPage({ prefill, essays = [], prompts = [], draftS
         </div>}
       </section>
       <aside className="scoring-feedback" aria-label="IELTS grading results">
-        {busy ? <div className="scoring-wait" role="status"><img src="/capy-scholar.png" alt="" width="112" height="112" /><h2>Reading every single word.</h2><p>The prompt is analyzed, and the essay is checked against 4 criteria and verified with evidence before returning results.</p><div className="scoring-wait-line"><span className="spinner" /><span>Processing · {elapsed} seconds</span></div><small>Grading may take a bit longer when extra checks are needed. You can stop waiting and keep your draft.</small></div> : result ? <div className="scoring-result">
+        {busy ? <div className="scoring-wait" role="status"><img src="/capy-scholar.png" alt="" width="112" height="112" /><h2>Reading every single word.</h2><p>The prompt is analyzed and the essay is graded on 4 criteria with evidence. Corrections are checked at the same time and may arrive a little later.</p><div className="scoring-wait-line"><span className="spinner" /><span>Processing · {elapsed} seconds</span></div><small>Grading may take a bit longer when extra checks are needed. You can stop waiting and keep your draft.</small></div> : result ? <div className="scoring-result">
           <div className="scoring-section-heading"><h2 ref={resultsRef} tabIndex={-1}>Feedback for you</h2><button className="icon-button" aria-label="Download JSON grading results" onClick={() => exportResult(result, corrections)}><Download size={18} aria-hidden="true" /></button></div>
           {editing && <p className="scoring-notice">These are results from the previous grading session. Submit again to get feedback on your latest edits.</p>}
           <div className={`scoring-verdict ${result.status === 'scored' ? 'is-scored' : ''}`}><div><p>Estimated IELTS Band</p><strong>{result.estimated_overall_band === null ? '—' : result.estimated_overall_band.toFixed(1)}<span> / 9</span></strong></div><span className="scoring-status">{result.status === 'scored' ? <CheckCheck size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}{STATUS_LABELS[result.status]}</span></div>
           <p className="scoring-band-note">{result.status === 'scored' ? 'Average of 4 criteria, rounded to the nearest 0.5 band. Each criterion carries a 25% weight.' : 'Overall band is shown only when all 4 criteria have been fully evaluated and verified.'}</p>
-          <div className="feedback-view-tabs" role="tablist" aria-label="Feedback view">{(['assessment', 'corrections'] as const).map(view => <button key={view} type="button" role="tab" id={`feedback-tab-${view}`} aria-selected={feedbackView === view} aria-controls={`feedback-panel-${view}`} tabIndex={feedbackView === view ? 0 : -1} onClick={() => setFeedbackView(view)} onKeyDown={event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 'assessment' : event.key === 'End' ? 'corrections' : view === 'assessment' ? 'corrections' : 'assessment'; setFeedbackView(next); document.getElementById(`feedback-tab-${next}`)?.focus(); } }}>{view === 'assessment' ? 'Band feedback' : 'Corrections & next steps'}</button>)}</div>
+          <div className="feedback-view-tabs" role="tablist" aria-label="Feedback view">{(['assessment', 'corrections'] as const).map(view => <button key={view} type="button" role="tab" id={`feedback-tab-${view}`} aria-selected={feedbackView === view} aria-controls={`feedback-panel-${view}`} tabIndex={feedbackView === view ? 0 : -1} onClick={() => setFeedbackView(view)} onKeyDown={event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 'assessment' : event.key === 'End' ? 'corrections' : view === 'assessment' ? 'corrections' : 'assessment'; setFeedbackView(next); document.getElementById(`feedback-tab-${next}`)?.focus(); } }}>{view === 'assessment' ? 'Band feedback' : <>Corrections & next steps{correctionsBusy ? <span className="feedback-tab-spinner spinner" aria-hidden="true" /> : corrections ? <span className="feedback-tab-count" aria-hidden="true">{corrections.items.length}</span> : null}</>}</button>)}</div>
           <div id="feedback-panel-assessment" role="tabpanel" aria-labelledby="feedback-tab-assessment" hidden={feedbackView !== 'assessment'}>
           <div className="scoring-classification"><span>{CATEGORY_LABELS[result.question_category || ''] || 'Letter writing'}</span><span>Classification: {({ high: 'clear', medium: 'fairly certain', low: 'needs cross-checking' })[result.classification_confidence]}</span></div>
           {(!!result.quality_flags.length || result.status !== 'scored') && <div className="scoring-limitations"><Info size={17} aria-hidden="true" /><div><strong>Things to note</strong><ul>{(result.quality_flags.length ? result.quality_flags : [result.status === 'review_required' ? 'Inconsistent results. Please check the prompt and original essay, then grade again.' : 'More prompt context is needed before providing a full assessment.']).map((flag, i) => <li key={i}>{flag}</li>)}</ul>{result.status !== 'scored' && <button className="text-button" onClick={beginEditing}>{result.status === 'review_required' ? 'Check & grade again' : 'Add information'} <ArrowRight size={14} aria-hidden="true" /></button>}</div></div>}
@@ -303,7 +355,7 @@ export default function ScoringPage({ prefill, essays = [], prompts = [], draftS
           </>}
           <details className="scoring-analysis"><summary>Prompt requirements & evaluation info <ChevronDown size={16} aria-hidden="true" /></summary><ul>{result.task_requirements.map((requirement, i) => <li key={i}>{requirement}</li>)}</ul><p>{result.classification_notes}</p>{!!result.potential_missing_context.length && <ul>{result.potential_missing_context.map((context, i) => <li key={i}>{context}</li>)}</ul>}<dl><dt>Rubric</dt><dd>{result.rubric_version}</dd><dt>Grading model</dt><dd>{result.examiner_model}</dd><dt>Analysis model</dt><dd>{result.analyzer_model}</dd><dt>Prompt</dt><dd>{result.prompt_version}</dd><dt>Grading session ID</dt><dd>{result.request_id}</dd></dl></details>
           </div>
-          <div id="feedback-panel-corrections" role="tabpanel" aria-labelledby="feedback-tab-corrections" hidden={feedbackView !== 'corrections'}>{submitted && <CorrectionsPanel key={result.request_id} input={submitted} onResult={setCorrections} onLocate={source => { setPassage(source); setQuote(''); setEditing(false); }} />}</div>
+          <div id="feedback-panel-corrections" role="tabpanel" aria-labelledby="feedback-tab-corrections" hidden={feedbackView !== 'corrections'}>{submitted && <CorrectionsPanel key={result.request_id} input={submitted} review={corrections} busy={correctionsBusy} error={correctionsError} notice={correctionsNotice} visible={feedbackView === 'corrections'} onStart={() => void runCorrections(submitted)} onStop={stopCorrections} onLocate={source => { setPassage(source); setQuote(''); setEditing(false); }} />}</div>
         </div> : <div className="scoring-empty"><img src="/capy-scholar.png" width="140" height="140" alt="Capy reads along with you" /><h2>Understand your writing, progress step by step.</h2><p>Add your prompt and essay. Capy will help you see your strengths and areas to improve.</p><div className="scoring-explainer"><div><BookOpenCheck size={19} aria-hidden="true" /><p><strong>All 4 criteria covered</strong><span>Task achievement, coherence, vocabulary, and grammar.</span></p></div><div><MessageSquareQuote size={19} aria-hidden="true" /><p><strong>Grounded in the original essay</strong><span>Every piece of feedback comes with a quote for your reference.</span></p></div><div><SproutIcon /><p><strong>Know your next step</strong><span>Understand what is holding your essay back from a higher band.</span></p></div></div><p className="scoring-gentle-note">A number to guide your way.<br />Every time you write, it's another step forward.</p></div>}
       </aside>
     </div>

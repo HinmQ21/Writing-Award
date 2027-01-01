@@ -1,6 +1,6 @@
 import Ajv from 'ajv';
 import { allowedCategories, criterionKeys, hasImageSignature, IMAGE_TYPES, MAX_IMAGE_BYTES, TASK_TYPES } from '../../src/scoring/types';
-import type { ScoringInput, TaskType } from '../../src/scoring/types';
+import type { CriterionKey, ScoringInput, TaskType } from '../../src/scoring/types';
 
 export const MAX_BODY_BYTES = 3 * 1024 * 1024;
 const text = (maxLength = 4000) => ({ type: 'string', minLength: 1, maxLength });
@@ -14,13 +14,28 @@ export const inputSchema = object({
   task_image: { anyOf: [{ type: 'null' }, object({ mime_type: { type: 'string', enum: IMAGE_TYPES }, data: text(Math.ceil(MAX_IMAGE_BYTES / 3) * 4) })] },
   rubric_version: { type: 'string', const: 'ielts_official_v1' },
 });
-export const analysisSchema = (task: TaskType) => object({
+export const analysisSchema = (task: TaskType, includeVisualFacts = false) => object({
   question_category: category(task), classification_confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   classification_notes: text(), task_requirements: { ...strings(), minItems: 1 }, potential_missing_context: strings(),
+  ...(includeVisualFacts ? { visual_facts: strings(24) } : {}),
 });
 export const criterionSchema = object({
+  evidence_quotes: strings(8),
+  reason: text(),
   band: { anyOf: [{ type: 'number', minimum: 0, maximum: 9, multipleOf: 0.5 }, { type: 'null' }] },
-  reason: text(), evidence_quotes: strings(8), next_band_gap: text(),
+  next_band_gap: text(),
+});
+export const singleCriterionSchema = object({
+  evidence_quotes: strings(8),
+  reason: text(),
+  adjacent_band_decision: text(1200),
+  band: { anyOf: [{ type: 'number', minimum: 0, maximum: 9, multipleOf: 0.5 }, { type: 'null' }] },
+  next_band_gap: text(),
+  needs_review: { type: 'boolean' },
+});
+export const criterionGroupSchema = (criteria: readonly CriterionKey[]) => object({
+  criteria: object(Object.fromEntries(criteria.map(key => [key, singleCriterionSchema]))),
+  quality_flags: strings(),
 });
 export const examinerSchema = (task: TaskType) => object({
   status: { type: 'string', enum: ['scored', 'partial', 'needs_input', 'review_required'] },

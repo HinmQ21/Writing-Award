@@ -10,6 +10,7 @@ const fixture: ScoringResult = {
 };
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/score', async route => { if (route.request().method() === 'GET') await route.fulfill({ json: { configured: true } }); else await route.fulfill({ json: fixture }); });
+  await page.route('**/api/corrections', async route => { await route.fulfill({ json: { status: 'complete', items: [], limitations: [], omitted_items: 0, request_id: 'corr-1', review_model: 'test', review_version: 'ielts_corrections_v2.0', essay_sha256: 'test', reviewed_at: '2026-11-12T10:00:00Z' } }); });
   await page.goto('/#scoring');
   await expect(page.getByRole('heading', { name: 'Your essay', exact: true })).toBeVisible();
 });

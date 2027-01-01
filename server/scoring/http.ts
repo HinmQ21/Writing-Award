@@ -31,12 +31,16 @@ export async function handleScoring(request: Request, env: ScoringEnv, generate?
     try { raw = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new InputError('Invalid JSON content.'); }
     const glm = createGlm(env);
     const gemini = createGemini(env.GEMINI_API_KEY);
+    const analyzerFallbacks = [glm?.model, env.GEMINI_ANALYZER_FALLBACK_MODEL].filter((m): m is string => !!m?.trim());
+    const examinerFallbacks = [glm?.model, env.GEMINI_EXAMINER_FALLBACK_MODEL].filter((m): m is string => !!m?.trim());
     return responseJson(await operation(raw, {
       generate: generate ?? (modelRequest => glm && modelRequest.model === glm.model ? glm.generate(modelRequest) : gemini(modelRequest)),
       analyzerModel: env.GEMINI_ANALYZER_MODEL,
-      analyzerFallbackModel: glm?.model ?? env.GEMINI_ANALYZER_FALLBACK_MODEL,
+      analyzerFallbackModel: analyzerFallbacks[0],
+      analyzerFallbackModels: analyzerFallbacks,
       examinerModel: env.GEMINI_EXAMINER_MODEL,
-      examinerFallbackModel: glm?.model ?? env.GEMINI_EXAMINER_FALLBACK_MODEL,
+      examinerFallbackModel: examinerFallbacks[0],
+      examinerFallbackModels: examinerFallbacks,
       signal: AbortSignal.any([deadline, request.signal]),
       log,
     }));
